@@ -591,9 +591,15 @@ func TestAccountRefreshDueReasons(t *testing.T) {
 		t.Fatalf("auth failure due=%v reason=%q, want false auth_failure", due, reason)
 	}
 	cpaDisabled := AccountState{AuthID: "a", LastSuccessAt: now.Add(-6 * time.Hour)}
-	cpaDisabled.Refresh.CPADisabled = true
+	cpaDisabled.Refresh.HostDisabled = true
 	if due, reason := accountRefreshDue(cpaDisabled, cfg, now); due || reason != "cpa_disabled" {
 		t.Fatalf("cpa disabled due=%v reason=%q, want false cpa_disabled", due, reason)
+	}
+	// Plugin-side MarkCPADisabled (disable API bookkeeping) must not block refresh by itself.
+	apiDisabledOnly := AccountState{AuthID: "a", LastSuccessAt: now.Add(-6 * time.Hour)}
+	apiDisabledOnly.Refresh.CPADisabled = true
+	if due, reason := accountRefreshDue(apiDisabledOnly, cfg, now); !due || reason != "stale" {
+		t.Fatalf("CPADisabled-only due=%v reason=%q, want true stale", due, reason)
 	}
 }
 
@@ -677,14 +683,17 @@ func TestSyncCPAAuthStatusMarksAndClearsDisabled(t *testing.T) {
 	for _, account := range snapshot.Accounts {
 		byID[account.AuthID] = account
 	}
-	if !byID["auth-1"].Refresh.CPADisabled {
-		t.Fatal("auth-1 CPADisabled = false, want true for Disabled")
+	if !byID["auth-1"].Refresh.HostDisabled {
+		t.Fatal("auth-1 HostDisabled = false, want true for Disabled")
 	}
-	if !byID["auth-2"].Refresh.CPADisabled {
-		t.Fatal("auth-2 CPADisabled = false, want true for Unavailable")
+	if byID["auth-2"].Refresh.HostDisabled {
+		t.Fatal("auth-2 HostDisabled = true, want false for Unavailable-only")
 	}
-	if byID["auth-3"].Refresh.CPADisabled {
-		t.Fatal("auth-3 CPADisabled = true, want false")
+	if byID["auth-3"].Refresh.HostDisabled {
+		t.Fatal("auth-3 HostDisabled = true, want false")
+	}
+	if byID["auth-1"].Refresh.CPADisabled || byID["auth-2"].Refresh.CPADisabled {
+		t.Fatal("SyncCPAAuthStatus must not set CPADisabled (disable-API bookkeeping)")
 	}
 
 	store.SyncCPAAuthStatus([]pluginapi.HostAuthFileEntry{
@@ -696,13 +705,13 @@ func TestSyncCPAAuthStatusMarksAndClearsDisabled(t *testing.T) {
 	for _, account := range snapshot.Accounts {
 		byID[account.AuthID] = account
 	}
-	if byID["auth-1"].Refresh.CPADisabled {
-		t.Fatal("auth-1 CPADisabled = true after re-enable, want false")
+	if byID["auth-1"].Refresh.HostDisabled {
+		t.Fatal("auth-1 HostDisabled = true after re-enable, want false")
 	}
-	if byID["auth-2"].Refresh.CPADisabled {
-		t.Fatal("auth-2 CPADisabled = true after re-enable, want false")
+	if byID["auth-2"].Refresh.HostDisabled {
+		t.Fatal("auth-2 HostDisabled = true after re-enable, want false")
 	}
-	if byID["auth-3"].Refresh.CPADisabled {
-		t.Fatal("auth-3 CPADisabled changed without CPA entry, want unchanged false")
+	if byID["auth-3"].Refresh.HostDisabled {
+		t.Fatal("auth-3 HostDisabled changed without CPA entry, want unchanged false")
 	}
 }

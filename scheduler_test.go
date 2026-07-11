@@ -174,7 +174,7 @@ func TestPickSkipsAuthFailedAccount(t *testing.T) {
 func TestPickSkipsCPADisabledAccount(t *testing.T) {
 	now := time.Date(2026, 6, 21, 9, 0, 0, 0, time.UTC)
 	blocked := weeklyAccount("blocked", 5, now.Add(time.Hour), false)
-	blocked.Refresh.CPADisabled = true
+	blocked.Refresh.HostDisabled = true
 	available := weeklyAccount("available", 5, now.Add(2*time.Hour), false)
 	snapshot := StateSnapshot{Config: DefaultConfig(), Now: now, Accounts: []AccountState{blocked, available}}
 
@@ -190,6 +190,20 @@ func TestPickSkipsCPADisabledAccount(t *testing.T) {
 	}
 	if decision.Ordered[1].QueueStatus != QueueStatusUnavailable {
 		t.Fatalf("QueueStatus = %q, want unavailable", decision.Ordered[1].QueueStatus)
+	}
+}
+
+func TestPickAuthFailureNotLabeledCPADisabled(t *testing.T) {
+	now := time.Date(2026, 6, 21, 9, 0, 0, 0, time.UTC)
+	blocked := weeklyAccount("blocked", 5, now.Add(time.Hour), false)
+	blocked.Refresh.AuthFailure = true
+	blocked.Refresh.CPADisabled = true // disable-API bookkeeping only
+	available := weeklyAccount("available", 5, now.Add(2*time.Hour), false)
+	snapshot := StateSnapshot{Config: DefaultConfig(), Now: now, Accounts: []AccountState{blocked, available}}
+
+	decision := PickCodexAccount(requestWithCandidates("blocked", "available"), snapshot, now)
+	if decision.Ordered[1].UnavailableReason != "auth_failure" {
+		t.Fatalf("blocked account = %#v, want auth_failure not cpa_disabled", decision.Ordered[1])
 	}
 }
 

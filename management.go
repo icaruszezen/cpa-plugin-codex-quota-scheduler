@@ -516,7 +516,7 @@ func BuildStatusPayload(snapshot StateSnapshot, ordered []ScheduledAccount) Stat
 			LastError:         account.LastError,
 			NextRetryText:     formatTime(account.Refresh.NextRetryAt),
 			AuthFailure:       account.Refresh.AuthFailure,
-			CPADisabled:       account.Refresh.CPADisabled,
+			CPADisabled:       account.Refresh.HostDisabled,
 			FiveHour:          statusWindow(account.Quota.FiveHour, "5 小时额度"),
 			LongWindow:        statusWindow(account.Quota.LongWindow, longWindowLabelCN(account.Family)),
 		}
@@ -583,7 +583,7 @@ func emptyStatePayload(snapshot StateSnapshot, refreshActive bool) EmptyStatePay
 
 func accountStatusNote(account AccountState, dueReason string, snapshot StateSnapshot, refreshActive bool) string {
 	cfg := NormalizeConfig(snapshot.Config)
-	if account.Refresh.CPADisabled {
+	if account.Refresh.HostDisabled {
 		return "账号已在 CPA 停用。"
 	}
 	if account.Refresh.AuthFailure {

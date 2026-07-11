@@ -237,7 +237,8 @@ func (s *PluginState) MarkCPADisabled(authID, authIndex string) bool {
 	return true
 }
 
-// SyncCPAAuthStatus updates Refresh.CPADisabled for known accounts from CPA ListAuths.
+// SyncCPAAuthStatus updates Refresh.HostDisabled for known accounts from CPA ListAuths.
+// Only auth.Disabled (CPA credential toggle) is mirrored — not Unavailable or auth errors.
 // Accounts not present in auths are left unchanged.
 func (s *PluginState) SyncCPAAuthStatus(auths []pluginapi.HostAuthFileEntry) {
 	if s == nil {
@@ -246,12 +247,11 @@ func (s *PluginState) SyncCPAAuthStatus(auths []pluginapi.HostAuthFileEntry) {
 	byID := make(map[string]bool, len(auths))
 	byIndex := make(map[string]bool, len(auths))
 	for _, auth := range auths {
-		disabled := auth.Disabled || auth.Unavailable
 		if auth.ID != "" {
-			byID[auth.ID] = disabled
+			byID[auth.ID] = auth.Disabled
 		}
 		if auth.AuthIndex != "" {
-			byIndex[auth.AuthIndex] = disabled
+			byIndex[auth.AuthIndex] = auth.Disabled
 		}
 	}
 	s.mu.Lock()
@@ -268,10 +268,10 @@ func (s *PluginState) SyncCPAAuthStatus(auths []pluginapi.HostAuthFileEntry) {
 				disabled, found = value, true
 			}
 		}
-		if !found || account.Refresh.CPADisabled == disabled {
+		if !found || account.Refresh.HostDisabled == disabled {
 			continue
 		}
-		account.Refresh.CPADisabled = disabled
+		account.Refresh.HostDisabled = disabled
 		s.accounts[key] = account
 	}
 }
@@ -388,7 +388,7 @@ func (s *PluginState) NextRefreshDueAt(now time.Time) time.Time {
 		}
 	}
 	for _, account := range s.accounts {
-		if account.Refresh.CPADisabled || account.Refresh.AuthFailure || account.Refresh.LastFailureKind == RefreshFailureLocal {
+		if account.Refresh.HostDisabled || account.Refresh.AuthFailure || account.Refresh.LastFailureKind == RefreshFailureLocal {
 			continue
 		}
 		if !account.Circuit.NextProbeAt.IsZero() {
@@ -444,7 +444,7 @@ func retainedLogs(logs []LogEntry, cfg Config, now time.Time) []LogEntry {
 
 func accountRefreshDue(account AccountState, cfg Config, now time.Time) (bool, string) {
 	cfg = NormalizeConfig(cfg)
-	if account.Refresh.CPADisabled {
+	if account.Refresh.HostDisabled {
 		return false, "cpa_disabled"
 	}
 	if account.Refresh.AuthFailure {

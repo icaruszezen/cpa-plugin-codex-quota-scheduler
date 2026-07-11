@@ -799,6 +799,30 @@ func TestStatusPayloadIncludesAuthFailureVisibility(t *testing.T) {
 	}
 }
 
+func TestStatusPayloadAuthFailureNotLabeledAsCPADisabled(t *testing.T) {
+	now := time.Date(2026, 7, 11, 10, 0, 0, 0, time.UTC)
+	store := NewPluginState(DefaultConfig())
+	account := weeklyAccount("auth-1", 5, now.Add(24*time.Hour), false)
+	account.LastSuccessAt = now
+	store.UpsertQuota(account)
+	store.RecordRefreshFailure("auth-1", "", RefreshFailureAuth, "deactivated_workspace", now)
+	store.MarkCPADisabled("auth-1", "")
+
+	snapshot := store.Snapshot(now)
+	ordered := BuildOrderedAccounts(syntheticStatusRequest(snapshot), snapshot, now)
+	payload := BuildStatusPayload(snapshot, ordered)
+	if len(payload.Accounts) != 1 {
+		t.Fatalf("accounts = %d, want 1", len(payload.Accounts))
+	}
+	got := payload.Accounts[0]
+	if got.UnavailableReason != "auth_failure" {
+		t.Fatalf("UnavailableReason = %q, want auth_failure", got.UnavailableReason)
+	}
+	if got.CPADisabled {
+		t.Fatal("cpa_disabled JSON = true, want false until HostDisabled synced from CPA Disabled")
+	}
+}
+
 func TestStatusPayloadMarksCPADisabledAccountUnavailable(t *testing.T) {
 	now := time.Date(2026, 7, 11, 10, 0, 0, 0, time.UTC)
 	store := NewPluginState(DefaultConfig())
@@ -808,9 +832,10 @@ func TestStatusPayloadMarksCPADisabledAccountUnavailable(t *testing.T) {
 	available.LastSuccessAt = now
 	store.UpsertQuota(disabled)
 	store.UpsertQuota(available)
-	if !store.MarkCPADisabled("disabled", "") {
-		t.Fatal("MarkCPADisabled failed")
-	}
+	store.SyncCPAAuthStatus([]pluginapi.HostAuthFileEntry{
+		{ID: "disabled", Provider: "codex", Disabled: true},
+		{ID: "available", Provider: "codex"},
+	})
 
 	snapshot := store.Snapshot(now)
 	ordered := BuildOrderedAccounts(syntheticStatusRequest(snapshot), snapshot, now)

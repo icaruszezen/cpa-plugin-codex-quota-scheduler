@@ -157,7 +157,7 @@ func accountAvailable(account AccountState, now time.Time) (bool, string) {
 }
 
 func accountQueueState(account AccountState, now time.Time) (QueueStatus, bool, string, time.Time) {
-	if account.Refresh.CPADisabled {
+	if account.Refresh.HostDisabled {
 		return QueueStatusUnavailable, false, "cpa_disabled", time.Time{}
 	}
 	if account.Refresh.AuthFailure {

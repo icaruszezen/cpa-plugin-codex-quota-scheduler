@@ -1092,11 +1092,14 @@ func TestRefreshOnceSyncsCPADisabledStatusForKnownAccounts(t *testing.T) {
 	for _, account := range snapshot.Accounts {
 		byID[account.AuthID] = account
 	}
-	if !byID["disabled"].Refresh.CPADisabled {
-		t.Fatal("disabled account CPADisabled = false, want true after auth scan")
+	if !byID["disabled"].Refresh.HostDisabled {
+		t.Fatal("disabled account HostDisabled = false, want true after auth scan")
 	}
-	if byID["active"].Refresh.CPADisabled {
-		t.Fatal("active account CPADisabled = true, want false")
+	if byID["active"].Refresh.HostDisabled {
+		t.Fatal("active account HostDisabled = true, want false")
+	}
+	if byID["disabled"].Refresh.CPADisabled {
+		t.Fatal("HostDisabled sync must not set CPADisabled")
 	}
 	if snapshot.CodexAuthCount != 1 {
 		t.Fatalf("CodexAuthCount = %d, want 1 eligible", snapshot.CodexAuthCount)

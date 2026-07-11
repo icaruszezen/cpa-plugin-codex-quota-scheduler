@@ -80,9 +80,13 @@ type AccountRefreshState struct {
 	RetryAttempt    int
 	NextRetryAt     time.Time
 	AuthFailure     bool
-	CPADisabled     bool
-	DueReason       string
-	LastFailureAt   time.Time
+	// CPADisabled is set after this plugin successfully calls CPA's disable API.
+	CPADisabled bool
+	// HostDisabled mirrors CPA auth-file Disabled (credential toggled off in CPA),
+	// synced from ListAuths. It is not set for auth/credential errors.
+	HostDisabled bool
+	DueReason    string
+	LastFailureAt time.Time
 }
 
 type ResetProbeStatus string
