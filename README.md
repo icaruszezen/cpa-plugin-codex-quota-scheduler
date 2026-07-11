@@ -208,13 +208,13 @@ make build
 Build and package the release zip:
 
 ```bash
-make package VERSION=0.1.5
+make package VERSION=0.1.6
 ```
 
 Generate an aggregate checksum file for local release assets:
 
 ```bash
-make checksums VERSION=0.1.5
+make checksums VERSION=0.1.6
 ```
 
 Windows users can also use the PowerShell helper:
@@ -231,7 +231,8 @@ compiler such as MinGW-w64 on `PATH`.
 Release assets are published at
 https://github.com/icaruszezen/cpa-plugin-codex-quota-scheduler/releases.
 
-Version `0.1.5` auto-disables CPA auth files when Codex returns
+Version `0.1.6` tracks CPA-disabled accounts in status and scheduling, and records
+deactivation history for workspace accounts. Version `0.1.5` auto-disables CPA auth files when Codex returns
 `deactivated_workspace` or `auth_unavailable`, using configured `management_base_url` and
 `management_key`. Version `0.1.4` keeps account cards, logs, refresh actions, scheduler status,
 and reset-probe notices behind the CPA Management key. Version `0.1.3` adds the
@@ -243,8 +244,8 @@ this repository. GitHub Actions builds release assets when a tag matching `v*`
 is pushed. Use a dotted numeric version tag such as:
 
 ```bash
-git tag v0.1.5
-git push origin v0.1.5
+git tag v0.1.6
+git push origin v0.1.6
 ```
 
 The `Build` workflow runs tests and creates the release automatically. Release
@@ -255,21 +256,21 @@ codex-quota-scheduler_<version>_<goos>_<goarch>.zip
 checksums.txt
 ```
 
-For `v0.1.5`, the expected platform assets are:
+For `v0.1.6`, the expected platform assets are:
 
-- `codex-quota-scheduler_0.1.5_darwin_amd64.zip`
-- `codex-quota-scheduler_0.1.5_darwin_arm64.zip`
-- `codex-quota-scheduler_0.1.5_freebsd_amd64.zip`
-- `codex-quota-scheduler_0.1.5_linux_amd64.zip`
-- `codex-quota-scheduler_0.1.5_linux_arm64.zip`
-- `codex-quota-scheduler_0.1.5_windows_amd64.zip`
-- `codex-quota-scheduler_0.1.5_windows_arm64.zip`
+- `codex-quota-scheduler_0.1.6_darwin_amd64.zip`
+- `codex-quota-scheduler_0.1.6_darwin_arm64.zip`
+- `codex-quota-scheduler_0.1.6_freebsd_amd64.zip`
+- `codex-quota-scheduler_0.1.6_linux_amd64.zip`
+- `codex-quota-scheduler_0.1.6_linux_arm64.zip`
+- `codex-quota-scheduler_0.1.6_windows_amd64.zip`
+- `codex-quota-scheduler_0.1.6_windows_arm64.zip`
 - `checksums.txt`
 
 `checksums.txt` uses sha256sum format:
 
 ```text
-<sha256>  codex-quota-scheduler_0.1.5_darwin_arm64.zip
+<sha256>  codex-quota-scheduler_0.1.6_darwin_arm64.zip
 ```
 
 ## Management API
