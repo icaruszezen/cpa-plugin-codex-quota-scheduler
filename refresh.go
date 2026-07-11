@@ -75,6 +75,7 @@ func (r *QuotaRefresher) RefreshOnce() error {
 		return fmt.Errorf("list auths: %w", err)
 	}
 	r.recordAuthScan(auths)
+	r.retryPendingCPADisables(auths)
 	eligible := make([]pluginapi.HostAuthFileEntry, 0, len(auths))
 	for _, auth := range auths {
 		if isRefreshEligible(auth) {
@@ -102,7 +103,8 @@ func (r *QuotaRefresher) RefreshDueOnce() error {
 		}
 	}
 	knownAuthIDs := knownAccountAuthIDs(r.state.Snapshot(now))
-	if len(dueAuthIDs) == 0 && len(knownAuthIDs) > 0 {
+	pendingDisable := hasPendingCPADisable(r.state, now)
+	if len(dueAuthIDs) == 0 && len(knownAuthIDs) > 0 && !pendingDisable {
 		return nil
 	}
 
@@ -111,6 +113,10 @@ func (r *QuotaRefresher) RefreshDueOnce() error {
 		return fmt.Errorf("list auths: %w", err)
 	}
 	r.recordAuthScan(auths)
+	r.retryPendingCPADisables(auths)
+	if len(dueAuthIDs) == 0 && len(knownAuthIDs) > 0 {
+		return nil
+	}
 	eligible := make([]pluginapi.HostAuthFileEntry, 0, len(auths))
 	for _, auth := range auths {
 		if !isRefreshEligible(auth) {
@@ -222,6 +228,47 @@ func (r *QuotaRefresher) recordAuthScan(auths []pluginapi.HostAuthFileEntry) {
 		}
 	}
 	r.state.RecordAuthScan(count, r.now())
+}
+
+func (r *QuotaRefresher) retryPendingCPADisables(auths []pluginapi.HostAuthFileEntry) {
+	if r.state == nil {
+		return
+	}
+	now := r.now()
+	byID := make(map[string]pluginapi.HostAuthFileEntry, len(auths))
+	byIndex := make(map[string]pluginapi.HostAuthFileEntry, len(auths))
+	for _, auth := range auths {
+		if auth.ID != "" {
+			byID[auth.ID] = auth
+		}
+		if auth.AuthIndex != "" {
+			byIndex[auth.AuthIndex] = auth
+		}
+	}
+	for _, account := range r.state.Snapshot(now).Accounts {
+		if !needsCPADisableRetry(account) {
+			continue
+		}
+		disableName := ""
+		if auth, ok := byID[account.AuthID]; ok {
+			disableName = auth.Name
+		} else if auth, ok := byIndex[account.AuthIndex]; ok {
+			disableName = auth.Name
+		}
+		HandleDeactivatedWorkspace(r.state, r.host, account.AuthID, account.AuthIndex, disableName, account.LastError, now)
+	}
+}
+
+func hasPendingCPADisable(state *PluginState, now time.Time) bool {
+	if state == nil {
+		return false
+	}
+	for _, account := range state.Snapshot(now).Accounts {
+		if needsCPADisableRetry(account) {
+			return true
+		}
+	}
+	return false
 }
 
 func knownAccountAuthIDs(snapshot StateSnapshot) map[string]struct{} {
@@ -501,22 +548,26 @@ func (r *QuotaRefresher) refreshDueSoon(refresh func() error) {
 
 func (r *QuotaRefresher) refreshAuth(auth pluginapi.HostAuthFileEntry) {
 	account := accountStateFromAuth(auth, r.now())
+	disableName := disableCPAAuthName(auth.Name, auth.ID)
 
 	authResp, err := r.host.GetAuth(auth.AuthIndex)
 	if err != nil {
-		r.upsertRefreshFailure(account, redactSecrets(fmt.Sprintf("get auth: %v", err)), RefreshFailureTransient)
+		r.upsertRefreshFailure(account, redactSecrets(fmt.Sprintf("get auth: %v", err)), RefreshFailureTransient, disableName)
 		return
+	}
+	if name := strings.TrimSpace(authResp.Name); name != "" {
+		disableName = name
 	}
 
 	credentials, err := ExtractCodexCredentials(authResp.JSON)
 	if err != nil {
-		r.upsertRefreshFailure(account, redactWithCredentials(fmt.Sprintf("extract credentials: %v", err), credentials), RefreshFailureLocal)
+		r.upsertRefreshFailure(account, redactWithCredentials(fmt.Sprintf("extract credentials: %v", err), credentials), RefreshFailureLocal, disableName)
 		return
 	}
 	if accessTokenExpired(credentials, r.now()) {
 		credentials, err = r.refreshAndSaveCredentials(authResp, credentials)
 		if err != nil {
-			r.upsertRefreshFailure(account, redactWithCredentials(fmt.Sprintf("refresh access token: %v", err), credentials), refreshTokenFailureKind(err))
+			r.upsertRefreshFailure(account, redactWithCredentials(fmt.Sprintf("refresh access token: %v", err), credentials), refreshTokenFailureKind(err), disableName)
 			return
 		}
 	}
@@ -532,7 +583,7 @@ func (r *QuotaRefresher) refreshAuth(auth pluginapi.HostAuthFileEntry) {
 		if errors.As(err, &statusErr) {
 			kind = refreshFailureKind(statusErr.status)
 		}
-		r.upsertRefreshFailure(account, redactWithCredentials(err.Error(), credentials), kind)
+		r.upsertRefreshFailure(account, redactWithCredentials(err.Error(), credentials), kind, disableName)
 		return
 	}
 	if resetCredits, err := r.refreshResetCredits(credentials); err != nil {
@@ -834,7 +885,11 @@ func refreshFailureKind(status int) RefreshFailureKind {
 	return RefreshFailureTransient
 }
 
-func (r *QuotaRefresher) upsertRefreshFailure(account AccountState, message string, kind RefreshFailureKind) {
+func (r *QuotaRefresher) upsertRefreshFailure(account AccountState, message string, kind RefreshFailureKind, disableName string) {
+	if containsDeactivatedWorkspace(message) {
+		HandleDeactivatedWorkspace(r.state, r.host, account.AuthID, account.AuthIndex, disableName, message, r.now())
+		return
+	}
 	merged := r.mergeExistingAccount(account)
 	merged.LastRefreshAt = account.LastRefreshAt
 	merged.LastError = message

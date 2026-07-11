@@ -80,6 +80,7 @@ type AccountRefreshState struct {
 	RetryAttempt    int
 	NextRetryAt     time.Time
 	AuthFailure     bool
+	CPADisabled     bool
 	DueReason       string
 	LastFailureAt   time.Time
 }

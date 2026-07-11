@@ -255,7 +255,7 @@ func TestUsageHandleOpensCircuitAfterThresholdByAuthIndex(t *testing.T) {
 		},
 	}
 	now := time.Date(2026, 6, 21, 9, 0, 0, 0, time.UTC)
-	HandleUsageFeedback(store, record, now)
+	HandleUsageFeedback(store, nil, record, now)
 	snapshot := store.Snapshot(now)
 	if snapshot.Accounts[0].TemporaryExhausted || snapshot.Accounts[0].Circuit.State != CircuitStateClosed || snapshot.Accounts[0].Circuit.FailureCount != 1 {
 		t.Fatalf("account after first failure = %#v", snapshot.Accounts[0])
@@ -265,7 +265,7 @@ func TestUsageHandleOpensCircuitAfterThresholdByAuthIndex(t *testing.T) {
 		t.Fatalf("queue after first failure = status=%s available=%t reason=%q sort=%s account=%#v", status, available, reason, sortTime, snapshot.Accounts[0])
 	}
 
-	HandleUsageFeedback(store, record, now.Add(time.Second))
+	HandleUsageFeedback(store, nil, record, now.Add(time.Second))
 
 	snapshot = store.Snapshot(now.Add(time.Second))
 	if len(snapshot.Accounts) != 1 {
@@ -299,7 +299,7 @@ func TestUsageCircuitHalfOpenSuccessClosesCircuit(t *testing.T) {
 		},
 	}
 	now := time.Date(2026, 6, 21, 9, 0, 0, 0, time.UTC)
-	HandleUsageFeedback(store, fail, now)
+	HandleUsageFeedback(store, nil, fail, now)
 
 	snapshot := store.Snapshot(now.Add(6 * time.Minute))
 	if snapshot.Accounts[0].Circuit.EffectiveState != CircuitStateHalfOpen {
@@ -307,13 +307,13 @@ func TestUsageCircuitHalfOpenSuccessClosesCircuit(t *testing.T) {
 	}
 
 	success := pluginapi.UsageRecord{Provider: "codex", AuthID: "auth-1", Failed: false}
-	HandleUsageFeedback(store, success, now.Add(6*time.Minute))
+	HandleUsageFeedback(store, nil, success, now.Add(6*time.Minute))
 	snapshot = store.Snapshot(now.Add(6 * time.Minute))
 	if snapshot.Accounts[0].Circuit.EffectiveState != CircuitStateHalfOpen || snapshot.Accounts[0].Circuit.SuccessCount != 1 {
 		t.Fatalf("circuit after first success = %#v", snapshot.Accounts[0].Circuit)
 	}
 
-	HandleUsageFeedback(store, success, now.Add(6*time.Minute+time.Second))
+	HandleUsageFeedback(store, nil, success, now.Add(6*time.Minute+time.Second))
 	snapshot = store.Snapshot(now.Add(6*time.Minute + time.Second))
 	if snapshot.Accounts[0].Circuit.EffectiveState != CircuitStateClosed || snapshot.Accounts[0].Circuit.FailureCount != 0 || snapshot.Accounts[0].Circuit.SuccessCount != 0 {
 		t.Fatalf("circuit after second success = %#v", snapshot.Accounts[0].Circuit)
@@ -335,7 +335,7 @@ func TestUsageHandleDisabledDoesNotMutateState(t *testing.T) {
 			Body:       `{"error":{"type":"usage_limit_reached","resets_at":"2026-06-21T12:00:00Z"}}`,
 		},
 	}
-	HandleUsageFeedback(store, record, time.Date(2026, 6, 21, 9, 0, 0, 0, time.UTC))
+	HandleUsageFeedback(store, nil, record, time.Date(2026, 6, 21, 9, 0, 0, 0, time.UTC))
 
 	snapshot := store.Snapshot(time.Date(2026, 6, 21, 9, 0, 0, 0, time.UTC))
 	if snapshot.Accounts[0].TemporaryExhausted {
@@ -358,7 +358,7 @@ func TestUsageLimitWithoutResetSchedulesShortPause(t *testing.T) {
 		},
 	}
 
-	HandleUsageFeedback(store, record, now)
+	HandleUsageFeedback(store, nil, record, now)
 
 	account := store.Snapshot(now).Accounts[0]
 	if account.Circuit.NextProbeAt.IsZero() {

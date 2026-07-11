@@ -401,7 +401,7 @@ func TestStatusHTMLUsesManagementAPIActionsModalProgressAndLogs(t *testing.T) {
 	}
 	html := string(resp.Body)
 	lower := strings.ToLower(html)
-	for _, want := range []string{"quota-bar", "editDialog", "logList", "openEdit", "exportLogs", "codex-quota-scheduler-logs.json", "maxLogEntries", "logRetention", "refreshOneQuota", "refreshStatus", "renderAccounts", "renderMetrics", "metricNextAuthID", "metricMonthlyMode", "metricLastSelected", "managementKey", "loadStatus", "MANAGEMENT_BASE", "/v0/management/plugins/codex-quota-scheduler", "authHeaders()", "localeSelect", "TRANSLATIONS", "codex-quota-scheduler-locale-v1", "Scheduler Settings", "Account Queue", "INLINE_TRANSLATIONS", "Reset credits", "Refresh Quota"} {
+	for _, want := range []string{"quota-bar", "editDialog", "logList", "openEdit", "exportLogs", "codex-quota-scheduler-logs.json", "maxLogEntries", "logRetention", "managementBaseURL", "pluginManagementKey", "refreshOneQuota", "refreshStatus", "renderAccounts", "renderMetrics", "metricNextAuthID", "metricMonthlyMode", "metricLastSelected", "managementKey", "loadStatus", "MANAGEMENT_BASE", "/v0/management/plugins/codex-quota-scheduler", "authHeaders()", "localeSelect", "TRANSLATIONS", "codex-quota-scheduler-locale-v1", "Scheduler Settings", "Account Queue", "INLINE_TRANSLATIONS", "Reset credits", "Refresh Quota"} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("html missing marker %q: %s", want, html)
 		}
@@ -1289,6 +1289,44 @@ func TestResourceExportImportRoundTrip(t *testing.T) {
 	}
 	if got := imported.Annotations().Accounts["auth:auth-1"].Alias; got != "A" {
 		t.Fatalf("imported account alias = %q, want A", got)
+	}
+}
+
+func TestResourceImportPreservesManagementKeyWhenExportedEmpty(t *testing.T) {
+	dir := t.TempDir()
+	previousDefaultStatePath := defaultStatePath
+	defaultStatePath = func() string { return filepath.Join(dir, "state.json") }
+	t.Cleanup(func() { defaultStatePath = previousDefaultStatePath })
+
+	cfg := DefaultConfig()
+	cfg.ManagementBaseURL = "http://127.0.0.1:8317"
+	cfg.ManagementKey = "keep-me-secret"
+	store := NewPluginState(cfg)
+
+	exportResp := HandleManagementRequest(store, pluginapi.ManagementRequest{
+		Method: http.MethodGet,
+		Path:   "/v0/management/plugins/codex-quota-scheduler/export",
+	}, time.Now())
+	if exportResp.StatusCode != http.StatusOK {
+		t.Fatalf("export StatusCode = %d, want %d; body=%s", exportResp.StatusCode, http.StatusOK, exportResp.Body)
+	}
+	if strings.Contains(string(exportResp.Body), "keep-me-secret") {
+		t.Fatalf("export leaked management key: %s", exportResp.Body)
+	}
+
+	importResp := HandleManagementRequest(store, pluginapi.ManagementRequest{
+		Method: http.MethodPost,
+		Path:   "/v0/management/plugins/codex-quota-scheduler/import",
+		Body:   exportResp.Body,
+	}, time.Now())
+	if importResp.StatusCode != http.StatusOK {
+		t.Fatalf("import StatusCode = %d, want %d; body=%s", importResp.StatusCode, http.StatusOK, importResp.Body)
+	}
+	if got := store.Config().ManagementKey; got != "keep-me-secret" {
+		t.Fatalf("ManagementKey = %q, want keep-me-secret", got)
+	}
+	if got := store.Config().ManagementBaseURL; got != "http://127.0.0.1:8317" {
+		t.Fatalf("ManagementBaseURL = %q", got)
 	}
 }
 

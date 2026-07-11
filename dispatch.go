@@ -170,7 +170,11 @@ func handleUsageHandle(raw []byte) ([]byte, error) {
 			return nil, err
 		}
 	}
-	HandleUsageFeedback(globalState, record, time.Now())
+	var host HostClient
+	if refresher := globalRefresher; refresher != nil {
+		host = refresher.host
+	}
+	HandleUsageFeedback(globalState, host, record, time.Now())
 	return okEnvelope(map[string]any{})
 }
 

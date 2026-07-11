@@ -217,6 +217,21 @@ func (s *PluginState) RecordRefreshFailure(authID, authIndex string, kind Refres
 	return cloneAccountState(account), true
 }
 
+func (s *PluginState) MarkCPADisabled(authID, authIndex string) bool {
+	if authID == "" && authIndex == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key, account, ok := s.findAccountLocked(authID, authIndex)
+	if !ok {
+		return false
+	}
+	account.Refresh.CPADisabled = true
+	s.accounts[key] = account
+	return true
+}
+
 func (s *PluginState) RecordLog(level, event, message string, fields map[string]any, now time.Time) {
 	if now.IsZero() {
 		now = time.Now()
