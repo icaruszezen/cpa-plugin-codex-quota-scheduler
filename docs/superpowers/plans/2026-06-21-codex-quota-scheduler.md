@@ -146,7 +146,7 @@ Expected: FAIL because no Go module and no config types exist.
 - [ ] **Step 3: Create `go.mod`**
 
 ```go
-module github.com/jeffery/codex-quota-scheduler
+module github.com/icaruszezen/cpa-plugin-codex-quota-scheduler
 
 go 1.26.0
 

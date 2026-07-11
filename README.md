@@ -50,7 +50,8 @@ cookies, and other credential fields.
 
 ## Installation
 
-Download the zip for your platform from the latest GitHub release:
+Download the zip for your platform from the
+[latest GitHub release](https://github.com/icaruszezen/cpa-plugin-codex-quota-scheduler/releases):
 
 ```text
 codex-quota-scheduler_<version>_<goos>_<goarch>.zip
@@ -194,6 +195,9 @@ The PowerShell script builds `dist/codex-quota-scheduler.dll` and requires a C
 compiler such as MinGW-w64 on `PATH`.
 
 ## GitHub Releases
+
+Release assets are published at
+https://github.com/icaruszezen/cpa-plugin-codex-quota-scheduler/releases.
 
 Version `0.1.4` keeps account cards, logs, refresh actions, scheduler status,
 and reset-probe notices behind the CPA Management key. Version `0.1.3` adds the

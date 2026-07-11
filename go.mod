@@ -1,4 +1,4 @@
-module github.com/jeffery/codex-quota-scheduler
+module github.com/icaruszezen/cpa-plugin-codex-quota-scheduler
 
 go 1.26.0
 

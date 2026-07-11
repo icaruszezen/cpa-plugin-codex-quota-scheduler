@@ -338,7 +338,7 @@ func PluginRegistration() registration {
 			Name:             PluginID,
 			Version:          pluginVersion,
 			Author:           "Jeffery",
-			GitHubRepository: "https://github.com/JefferyZhang2019/cpa-plugin-codex-quota-scheduler",
+			GitHubRepository: "https://github.com/icaruszezen/cpa-plugin-codex-quota-scheduler",
 			Logo:             "https://raw.githubusercontent.com/router-for-me/CLIProxyAPI/main/docs/logo.png",
 		},
 		Capabilities: registrationCapabilities{
