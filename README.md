@@ -50,6 +50,30 @@ cookies, and other credential fields.
 
 ## Installation
 
+### Plugin store (recommended)
+
+Add the third-party registry to CPA `config.yaml`. The built-in official store
+source is always kept; `store-sources` only appends extra registries:
+
+```yaml
+plugins:
+  enabled: true
+  store-sources:
+    - "https://raw.githubusercontent.com/icaruszezen/cpa-plugins-store/main/registry.json"
+  configs:
+    codex-quota-scheduler:
+      enabled: true
+      priority: 1
+```
+
+Restart CPA, then install `codex-quota-scheduler` from the Management plugin
+store. If the same plugin id also appears in the official store, choose this
+third-party source when prompted (or pass `?source=` on the install API).
+
+Registry repository: [icaruszezen/cpa-plugins-store](https://github.com/icaruszezen/cpa-plugins-store).
+
+### Manual install
+
 Download the zip for your platform from the
 [latest GitHub release](https://github.com/icaruszezen/cpa-plugin-codex-quota-scheduler/releases):
 
@@ -73,7 +97,8 @@ cp codex-quota-scheduler.dylib /path/to/CLIProxyAPI/plugins/darwin/arm64/
 
 ## CPA Configuration
 
-Enable global plugins and this plugin in CPA:
+Enable global plugins and this plugin in CPA (also shown in the store install
+snippet above):
 
 ```yaml
 plugins:
@@ -114,7 +139,7 @@ management_key: your-cpa-management-key
 
 `management_base_url` and `management_key` are used by the plugin process to call
 CPA's `PATCH /v0/management/auth-files/status` when an account returns
-`deactivated_workspace`. They are separate from the browser page's temporary
+`deactivated_workspace` or `auth_unavailable`. They are separate from the browser page's temporary
 management key used only for the plugin UI.
 
 `monthly_mode` accepts:
@@ -207,7 +232,7 @@ Release assets are published at
 https://github.com/icaruszezen/cpa-plugin-codex-quota-scheduler/releases.
 
 Version `0.1.5` auto-disables CPA auth files when Codex returns
-`deactivated_workspace`, using configured `management_base_url` and
+`deactivated_workspace` or `auth_unavailable`, using configured `management_base_url` and
 `management_key`. Version `0.1.4` keeps account cards, logs, refresh actions, scheduler status,
 and reset-probe notices behind the CPA Management key. Version `0.1.3` adds the
 opt-in automatic reset probe for lazy Codex quota windows. Version `0.1.2` adds adaptive refresh scheduling and a dynamically

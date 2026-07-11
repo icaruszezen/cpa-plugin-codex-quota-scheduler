@@ -18,6 +18,9 @@ func TestContainsDeactivatedWorkspace(t *testing.T) {
 		{"deactivated_workspace", true},
 		{"error: Deactivated_Workspace for account", true},
 		{"{\"error\":{\"code\":\"deactivated_workspace\"}}", true},
+		{"auth_unavailable", true},
+		{"error: Auth_Unavailable for account", true},
+		{"{\"error\":{\"code\":\"auth_unavailable\"}}", true},
 		{"usage_limit_reached", false},
 		{"", false},
 	}
@@ -337,6 +340,104 @@ func TestUsageDeactivatedWorkspaceDisablesCPAAuth(t *testing.T) {
 	}
 	if account.Circuit.FailureCount != 0 {
 		t.Fatalf("circuit FailureCount = %d, want 0 (should skip circuit path)", account.Circuit.FailureCount)
+	}
+	reqs := host.disableRequests()
+	if len(reqs) != 1 {
+		t.Fatalf("disable requests = %d, want 1", len(reqs))
+	}
+	if !strings.Contains(string(reqs[0].Body), `"name":"codex-1.json"`) {
+		t.Fatalf("disable body = %s", reqs[0].Body)
+	}
+}
+
+func TestRefreshAuthUnavailableDisablesCPAAuth(t *testing.T) {
+	now := time.Date(2026, 7, 11, 9, 0, 0, 0, time.UTC)
+	idToken := makeUnsignedJWT(t, map[string]any{"chatgpt_account_id": "acct-1"})
+	host := &fakeHostClient{
+		authList: []pluginapi.HostAuthFileEntry{{
+			ID: "auth-1", AuthIndex: "idx-1", Name: "codex-1.json", Provider: "codex",
+		}},
+		authJSON: map[string]json.RawMessage{
+			"idx-1": json.RawMessage(`{"access_token":"access-1","id_token":"` + idToken + `"}`),
+		},
+		httpStatus: http.StatusForbidden,
+		httpBody:   []byte(`{"error":{"code":"auth_unavailable","message":"auth unavailable"}}`),
+	}
+	cfg := DefaultConfig()
+	cfg.ManagementBaseURL = "http://127.0.0.1:8317"
+	cfg.ManagementKey = "mgmt-secret"
+	store := NewPluginState(cfg)
+	refresher := NewQuotaRefresher(host, store, func() time.Time { return now })
+	if err := refresher.RefreshOnce(); err != nil {
+		t.Fatalf("RefreshOnce returned error: %v", err)
+	}
+
+	account := accountByAuthID(t, store.Snapshot(now), "auth-1")
+	if account.Refresh.LastFailureKind != RefreshFailureAuth || !account.Refresh.AuthFailure {
+		t.Fatalf("refresh failure = %#v, want auth failure", account.Refresh)
+	}
+	if !account.Refresh.CPADisabled {
+		t.Fatal("CPADisabled = false, want true")
+	}
+	if !containsDeactivatedWorkspace(account.LastError) {
+		t.Fatalf("LastError = %q, want auth_unavailable", account.LastError)
+	}
+	if !strings.Contains(strings.ToLower(account.LastError), authUnavailableMarker) {
+		t.Fatalf("LastError = %q, want auth_unavailable marker preserved", account.LastError)
+	}
+	reqs := host.disableRequests()
+	if len(reqs) != 1 {
+		t.Fatalf("disable requests = %d, want 1; urls=%v", len(reqs), host.requestedURLs())
+	}
+	if !strings.Contains(string(reqs[0].Body), `"name":"codex-1.json"`) {
+		t.Fatalf("disable body = %s", reqs[0].Body)
+	}
+
+	if err := refresher.RefreshOnce(); err != nil {
+		t.Fatalf("second RefreshOnce returned error: %v", err)
+	}
+	if got := len(host.disableRequests()); got != 1 {
+		t.Fatalf("disable requests after retry = %d, want 1", got)
+	}
+}
+
+func TestUsageAuthUnavailableDisablesCPAAuth(t *testing.T) {
+	now := time.Date(2026, 7, 11, 9, 0, 0, 0, time.UTC)
+	host := &fakeHostClient{
+		authList: []pluginapi.HostAuthFileEntry{{
+			ID: "auth-1", AuthIndex: "idx-1", Name: "codex-1.json", Provider: "codex",
+		}},
+	}
+	cfg := DefaultConfig()
+	cfg.ManagementBaseURL = "http://127.0.0.1:8317"
+	cfg.ManagementKey = "mgmt-secret"
+	store := NewPluginState(cfg)
+	store.UpsertQuota(AccountState{AuthID: "auth-1", AuthIndex: "idx-1", Provider: "codex"})
+
+	record := pluginapi.UsageRecord{
+		Provider:  "codex",
+		AuthID:    "auth-1",
+		AuthIndex: "idx-1",
+		Failed:    true,
+		Failure: pluginapi.UsageFailure{
+			StatusCode: 403,
+			Body:       `{"detail":"auth_unavailable"}`,
+		},
+	}
+	HandleUsageFeedback(store, host, record, now)
+
+	account := accountByAuthID(t, store.Snapshot(now), "auth-1")
+	if !account.Refresh.AuthFailure {
+		t.Fatal("AuthFailure = false, want true")
+	}
+	if !account.Refresh.CPADisabled {
+		t.Fatal("CPADisabled = false, want true")
+	}
+	if account.Circuit.FailureCount != 0 {
+		t.Fatalf("circuit FailureCount = %d, want 0 (should skip circuit path)", account.Circuit.FailureCount)
+	}
+	if !strings.Contains(strings.ToLower(account.LastError), authUnavailableMarker) {
+		t.Fatalf("LastError = %q, want auth_unavailable", account.LastError)
 	}
 	reqs := host.disableRequests()
 	if len(reqs) != 1 {
