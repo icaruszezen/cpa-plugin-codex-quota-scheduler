@@ -6,12 +6,15 @@ import (
 	"time"
 )
 
+const maxDeactivationRecords = 100
+
 type PluginState struct {
 	mu                  sync.RWMutex
 	cfg                 Config
 	accounts            map[string]AccountState
 	annotations         AnnotationState
 	logs                []LogEntry
+	deactivations       []DeactivationRecord
 	lastSelected        string
 	lastReason          string
 	lastCodexActivityAt time.Time
@@ -249,6 +252,23 @@ func (s *PluginState) RecordLog(level, event, message string, fields map[string]
 	s.logs = retainedLogs(s.logs, NormalizeConfig(s.cfg), now)
 }
 
+func (s *PluginState) RecordDeactivation(authID, name, reason string, now time.Time) {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.deactivations = append(s.deactivations, DeactivationRecord{
+		Time:   now,
+		AuthID: authID,
+		Name:   name,
+		Reason: reason,
+	})
+	if len(s.deactivations) > maxDeactivationRecords {
+		s.deactivations = append([]DeactivationRecord(nil), s.deactivations[len(s.deactivations)-maxDeactivationRecords:]...)
+	}
+}
+
 func (s *PluginState) Snapshot(now time.Time) StateSnapshot {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -270,6 +290,7 @@ func (s *PluginState) Snapshot(now time.Time) StateSnapshot {
 		Accounts:            accounts,
 		Annotations:         cloneAnnotationState(s.annotations),
 		Logs:                cloneLogs(retainedLogs(s.logs, NormalizeConfig(s.cfg), now)),
+		Deactivations:       cloneDeactivations(s.deactivations),
 		LastSelected:        s.lastSelected,
 		LastReason:          s.lastReason,
 		LastCodexActivityAt: s.lastCodexActivityAt,
@@ -630,6 +651,15 @@ func cloneLogs(values []LogEntry) []LogEntry {
 		cloned[i] = entry
 		cloned[i].Fields = cloneMap(entry.Fields)
 	}
+	return cloned
+}
+
+func cloneDeactivations(values []DeactivationRecord) []DeactivationRecord {
+	if len(values) == 0 {
+		return nil
+	}
+	cloned := make([]DeactivationRecord, len(values))
+	copy(cloned, values)
 	return cloned
 }
 

@@ -23,6 +23,14 @@ func containsDeactivatedWorkspace(text string) bool {
 		strings.Contains(lower, authUnavailableMarker)
 }
 
+func deactivationReason(message string) string {
+	lower := strings.ToLower(message)
+	if strings.Contains(lower, authUnavailableMarker) {
+		return authUnavailableMarker
+	}
+	return deactivatedWorkspaceMarker
+}
+
 func disableCPAAuthName(fileName, authID string) string {
 	if name := strings.TrimSpace(fileName); name != "" {
 		return name
@@ -134,10 +142,14 @@ func HandleDeactivatedWorkspace(state *PluginState, host HostClient, authID, aut
 	alreadyMarked := prior.Refresh.AuthFailure && containsDeactivatedWorkspace(prior.LastError)
 	state.RecordRefreshFailure(authID, authIndex, RefreshFailureAuth, message, now)
 	if !alreadyMarked {
+		name := disableCPAAuthName(disableName, authID)
+		reason := deactivationReason(message)
+		state.RecordDeactivation(authID, name, reason, now)
 		state.RecordLog("warn", "account.deactivated_workspace", "检测到账号停用错误，账号已标记停用", map[string]any{
 			"auth_id":    authID,
 			"auth_index": authIndex,
-			"name":       disableName,
+			"name":       name,
+			"reason":     reason,
 		}, now)
 	}
 

@@ -153,6 +153,7 @@ type StateSnapshot struct {
 	Accounts            []AccountState
 	Annotations         AnnotationState
 	Logs                []LogEntry
+	Deactivations       []DeactivationRecord
 	LastSelected        string
 	LastReason          string
 	LastCodexActivityAt time.Time
@@ -167,4 +168,11 @@ type LogEntry struct {
 	Event   string         `json:"event"`
 	Message string         `json:"message"`
 	Fields  map[string]any `json:"fields,omitempty"`
+}
+
+type DeactivationRecord struct {
+	Time   time.Time `json:"time"`
+	AuthID string    `json:"auth_id"`
+	Name   string    `json:"name"`
+	Reason string    `json:"reason"`
 }

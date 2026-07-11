@@ -447,3 +447,88 @@ func TestUsageAuthUnavailableDisablesCPAAuth(t *testing.T) {
 		t.Fatalf("disable body = %s", reqs[0].Body)
 	}
 }
+
+func TestDeactivationReason(t *testing.T) {
+	tests := []struct {
+		in   string
+		want string
+	}{
+		{"auth_unavailable", authUnavailableMarker},
+		{`{"error":{"code":"auth_unavailable"}}`, authUnavailableMarker},
+		{"deactivated_workspace", deactivatedWorkspaceMarker},
+		{`{"error":{"code":"deactivated_workspace"}}`, deactivatedWorkspaceMarker},
+		{"", deactivatedWorkspaceMarker},
+	}
+	for _, tt := range tests {
+		if got := deactivationReason(tt.in); got != tt.want {
+			t.Fatalf("deactivationReason(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestHandleDeactivatedWorkspaceRecordsHistory(t *testing.T) {
+	now := time.Date(2026, 7, 11, 9, 0, 0, 0, time.UTC)
+	host := &fakeHostClient{}
+	store := NewPluginState(DefaultConfig())
+	store.UpsertQuota(AccountState{AuthID: "auth-1", AuthIndex: "idx-1", Provider: "codex"})
+
+	HandleDeactivatedWorkspace(store, host, "auth-1", "idx-1", "codex-1.json", `{"error":{"code":"deactivated_workspace"}}`, now)
+	snapshot := store.Snapshot(now)
+	if len(snapshot.Deactivations) != 1 {
+		t.Fatalf("deactivations = %d, want 1", len(snapshot.Deactivations))
+	}
+	rec := snapshot.Deactivations[0]
+	if !rec.Time.Equal(now) {
+		t.Fatalf("Time = %v, want %v", rec.Time, now)
+	}
+	if rec.AuthID != "auth-1" {
+		t.Fatalf("AuthID = %q, want auth-1", rec.AuthID)
+	}
+	if rec.Name != "codex-1.json" {
+		t.Fatalf("Name = %q, want codex-1.json", rec.Name)
+	}
+	if rec.Reason != deactivatedWorkspaceMarker {
+		t.Fatalf("Reason = %q, want %s", rec.Reason, deactivatedWorkspaceMarker)
+	}
+	account := accountByAuthID(t, snapshot, "auth-1")
+	if account.Refresh.CPADisabled {
+		t.Fatal("CPADisabled = true without management config, want false")
+	}
+
+	// alreadyMarked path: AuthFailure + marker, CPADisabled still false → no duplicate record.
+	HandleDeactivatedWorkspace(store, host, "auth-1", "idx-1", "codex-1.json", `{"error":{"code":"deactivated_workspace"}}`, now.Add(time.Minute))
+	if got := len(store.Snapshot(now).Deactivations); got != 1 {
+		t.Fatalf("deactivations after alreadyMarked = %d, want 1", got)
+	}
+}
+
+func TestHandleAuthUnavailableRecordsHistory(t *testing.T) {
+	now := time.Date(2026, 7, 11, 10, 0, 0, 0, time.UTC)
+	host := &fakeHostClient{}
+	cfg := DefaultConfig()
+	cfg.ManagementBaseURL = "http://127.0.0.1:8317"
+	cfg.ManagementKey = "mgmt-secret"
+	store := NewPluginState(cfg)
+	store.UpsertQuota(AccountState{AuthID: "auth-2", AuthIndex: "idx-2", Provider: "codex"})
+
+	HandleDeactivatedWorkspace(store, host, "auth-2", "idx-2", "codex-2.json", `{"detail":"auth_unavailable"}`, now)
+	snapshot := store.Snapshot(now)
+	if len(snapshot.Deactivations) != 1 {
+		t.Fatalf("deactivations = %d, want 1", len(snapshot.Deactivations))
+	}
+	rec := snapshot.Deactivations[0]
+	if rec.Name != "codex-2.json" {
+		t.Fatalf("Name = %q, want codex-2.json", rec.Name)
+	}
+	if rec.Reason != authUnavailableMarker {
+		t.Fatalf("Reason = %q, want %s", rec.Reason, authUnavailableMarker)
+	}
+
+	payload := BuildStatusPayload(snapshot, nil)
+	if len(payload.Deactivations) != 1 {
+		t.Fatalf("payload deactivations = %d, want 1", len(payload.Deactivations))
+	}
+	if payload.Deactivations[0].Reason != authUnavailableMarker {
+		t.Fatalf("payload reason = %q", payload.Deactivations[0].Reason)
+	}
+}
