@@ -567,6 +567,8 @@ func TestDynamicAccountRenderingHasBilingualStatusLabels(t *testing.T) {
 		"No data",
 		"Used up",
 		"Scheduler state",
+		"CPA disabled",
+		"CPA 已停用",
 	} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("page missing bilingual dynamic label marker %q", want)
@@ -794,6 +796,59 @@ func TestStatusPayloadIncludesAuthFailureVisibility(t *testing.T) {
 	}
 	if account.RefreshDueReason != "auth_failure" {
 		t.Fatalf("RefreshDueReason = %q, want auth_failure", account.RefreshDueReason)
+	}
+}
+
+func TestStatusPayloadMarksCPADisabledAccountUnavailable(t *testing.T) {
+	now := time.Date(2026, 7, 11, 10, 0, 0, 0, time.UTC)
+	store := NewPluginState(DefaultConfig())
+	disabled := weeklyAccount("disabled", 5, now.Add(48*time.Hour), false)
+	disabled.LastSuccessAt = now
+	available := weeklyAccount("available", 5, now.Add(24*time.Hour), false)
+	available.LastSuccessAt = now
+	store.UpsertQuota(disabled)
+	store.UpsertQuota(available)
+	if !store.MarkCPADisabled("disabled", "") {
+		t.Fatal("MarkCPADisabled failed")
+	}
+
+	snapshot := store.Snapshot(now)
+	ordered := BuildOrderedAccounts(syntheticStatusRequest(snapshot), snapshot, now)
+	payload := BuildStatusPayload(snapshot, ordered)
+	if len(payload.Accounts) != 2 {
+		t.Fatalf("accounts = %d, want 2", len(payload.Accounts))
+	}
+	if payload.Accounts[0].AuthID != "available" || !payload.Accounts[0].Available {
+		t.Fatalf("first account = %#v, want available", payload.Accounts[0])
+	}
+	account := payload.Accounts[1]
+	if account.AuthID != "disabled" {
+		t.Fatalf("second account = %#v, want disabled", account)
+	}
+	if account.Available || account.UnavailableReason != "cpa_disabled" {
+		t.Fatalf("disabled account = %#v, want unavailable cpa_disabled", account)
+	}
+	if !account.CPADisabled {
+		t.Fatal("CPADisabled = false, want true")
+	}
+	if account.RefreshDueReason != "cpa_disabled" {
+		t.Fatalf("RefreshDueReason = %q, want cpa_disabled", account.RefreshDueReason)
+	}
+	if account.StatusNote != "账号已在 CPA 停用。" {
+		t.Fatalf("StatusNote = %q, want CPA disabled note", account.StatusNote)
+	}
+
+	raw, err := json.Marshal(account)
+	if err != nil {
+		t.Fatalf("marshal status account: %v", err)
+	}
+	if !strings.Contains(string(raw), `"cpa_disabled":true`) {
+		t.Fatalf("status JSON = %s, want cpa_disabled true", string(raw))
+	}
+
+	page := string(RenderStatusHTML(payload))
+	if !strings.Contains(page, "CPA 已停用") || !strings.Contains(page, "CPA disabled") {
+		t.Fatalf("status page missing CPA disabled labels; page snippet around labels missing")
 	}
 }
 

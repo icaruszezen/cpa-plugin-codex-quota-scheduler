@@ -171,6 +171,28 @@ func TestPickSkipsAuthFailedAccount(t *testing.T) {
 	}
 }
 
+func TestPickSkipsCPADisabledAccount(t *testing.T) {
+	now := time.Date(2026, 6, 21, 9, 0, 0, 0, time.UTC)
+	blocked := weeklyAccount("blocked", 5, now.Add(time.Hour), false)
+	blocked.Refresh.CPADisabled = true
+	available := weeklyAccount("available", 5, now.Add(2*time.Hour), false)
+	snapshot := StateSnapshot{Config: DefaultConfig(), Now: now, Accounts: []AccountState{blocked, available}}
+
+	decision := PickCodexAccount(requestWithCandidates("blocked", "available"), snapshot, now)
+	if decision.AuthID != "available" {
+		t.Fatalf("AuthID = %q, want available; ordered=%#v", decision.AuthID, decision.Ordered)
+	}
+	if decision.Ordered[0].AuthID != "available" {
+		t.Fatalf("ordered[0] = %#v, want available first", decision.Ordered[0])
+	}
+	if decision.Ordered[1].AuthID != "blocked" || decision.Ordered[1].Available || decision.Ordered[1].UnavailableReason != "cpa_disabled" {
+		t.Fatalf("blocked account = %#v, want unavailable cpa_disabled", decision.Ordered[1])
+	}
+	if decision.Ordered[1].QueueStatus != QueueStatusUnavailable {
+		t.Fatalf("QueueStatus = %q, want unavailable", decision.Ordered[1].QueueStatus)
+	}
+}
+
 func TestPickSkipsLocalRefreshFailureAccount(t *testing.T) {
 	now := time.Date(2026, 6, 21, 9, 0, 0, 0, time.UTC)
 	blocked := weeklyAccount("blocked", 5, now.Add(time.Hour), false)

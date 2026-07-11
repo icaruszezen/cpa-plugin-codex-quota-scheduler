@@ -228,6 +228,7 @@ func (r *QuotaRefresher) recordAuthScan(auths []pluginapi.HostAuthFileEntry) {
 		}
 	}
 	r.state.RecordAuthScan(count, r.now())
+	r.state.SyncCPAAuthStatus(auths)
 }
 
 func (r *QuotaRefresher) retryPendingCPADisables(auths []pluginapi.HostAuthFileEntry) {

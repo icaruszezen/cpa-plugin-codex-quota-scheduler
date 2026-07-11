@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
 )
 
 func TestPluginStateUpsertsAndSnapshotsAccounts(t *testing.T) {
@@ -588,6 +590,11 @@ func TestAccountRefreshDueReasons(t *testing.T) {
 	if due, reason := accountRefreshDue(authFailed, cfg, now); due || reason != "auth_failure" {
 		t.Fatalf("auth failure due=%v reason=%q, want false auth_failure", due, reason)
 	}
+	cpaDisabled := AccountState{AuthID: "a", LastSuccessAt: now.Add(-6 * time.Hour)}
+	cpaDisabled.Refresh.CPADisabled = true
+	if due, reason := accountRefreshDue(cpaDisabled, cfg, now); due || reason != "cpa_disabled" {
+		t.Fatalf("cpa disabled due=%v reason=%q, want false cpa_disabled", due, reason)
+	}
 }
 
 func TestPluginStateDueAccountsAnnotatesReason(t *testing.T) {
@@ -649,5 +656,53 @@ func TestResetProbeUsageEvidence(t *testing.T) {
 	}
 	if resetProbeUsageEvidence([]byte(`{"id":"probe","usage":{}}`)) {
 		t.Fatal("empty usage was accepted")
+	}
+}
+
+func TestSyncCPAAuthStatusMarksAndClearsDisabled(t *testing.T) {
+	store := NewPluginState(DefaultConfig())
+	now := time.Date(2026, 7, 11, 10, 0, 0, 0, time.UTC)
+	store.UpsertQuota(AccountState{AuthID: "auth-1", AuthIndex: "idx-1", Provider: "codex", LastSuccessAt: now})
+	store.UpsertQuota(AccountState{AuthID: "auth-2", AuthIndex: "idx-2", Provider: "codex", LastSuccessAt: now})
+	store.UpsertQuota(AccountState{AuthID: "auth-3", AuthIndex: "idx-3", Provider: "codex", LastSuccessAt: now})
+
+	store.SyncCPAAuthStatus([]pluginapi.HostAuthFileEntry{
+		{ID: "auth-1", AuthIndex: "idx-1", Provider: "codex", Disabled: true},
+		{ID: "auth-2", AuthIndex: "idx-2", Provider: "codex", Unavailable: true},
+		{ID: "auth-3", AuthIndex: "idx-3", Provider: "codex"},
+	})
+
+	snapshot := store.Snapshot(now)
+	byID := map[string]AccountState{}
+	for _, account := range snapshot.Accounts {
+		byID[account.AuthID] = account
+	}
+	if !byID["auth-1"].Refresh.CPADisabled {
+		t.Fatal("auth-1 CPADisabled = false, want true for Disabled")
+	}
+	if !byID["auth-2"].Refresh.CPADisabled {
+		t.Fatal("auth-2 CPADisabled = false, want true for Unavailable")
+	}
+	if byID["auth-3"].Refresh.CPADisabled {
+		t.Fatal("auth-3 CPADisabled = true, want false")
+	}
+
+	store.SyncCPAAuthStatus([]pluginapi.HostAuthFileEntry{
+		{ID: "auth-1", AuthIndex: "idx-1", Provider: "codex"},
+		{ID: "auth-2", AuthIndex: "idx-2", Provider: "codex"},
+	})
+	snapshot = store.Snapshot(now)
+	byID = map[string]AccountState{}
+	for _, account := range snapshot.Accounts {
+		byID[account.AuthID] = account
+	}
+	if byID["auth-1"].Refresh.CPADisabled {
+		t.Fatal("auth-1 CPADisabled = true after re-enable, want false")
+	}
+	if byID["auth-2"].Refresh.CPADisabled {
+		t.Fatal("auth-2 CPADisabled = true after re-enable, want false")
+	}
+	if byID["auth-3"].Refresh.CPADisabled {
+		t.Fatal("auth-3 CPADisabled changed without CPA entry, want unchanged false")
 	}
 }

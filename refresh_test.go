@@ -114,6 +114,20 @@ func (f *fakeHostClient) Do(req pluginapi.HTTPRequest) (pluginapi.HTTPResponse, 
 		if resp, ok := f.responseByURL[req.URL]; ok {
 			return resp, nil
 		}
+		var body map[string]any
+		if err := json.Unmarshal(req.Body, &body); err == nil {
+			name, _ := body["name"].(string)
+			disabled, _ := body["disabled"].(bool)
+			if name != "" && disabled {
+				f.mu.Lock()
+				for i := range f.authList {
+					if f.authList[i].Name == name || f.authList[i].ID == name || f.authList[i].ID+".json" == name {
+						f.authList[i].Disabled = true
+					}
+				}
+				f.mu.Unlock()
+			}
+		}
 		return pluginapi.HTTPResponse{StatusCode: http.StatusOK, Headers: http.Header{}, Body: []byte(`{"status":"ok","disabled":true}`)}, nil
 	}
 
@@ -1056,6 +1070,36 @@ func TestRefreshOnceSkipsIneligibleAuthEntries(t *testing.T) {
 	}
 	if got := host.httpCalls; got != 0 {
 		t.Fatalf("http calls = %d, want 0", got)
+	}
+}
+
+func TestRefreshOnceSyncsCPADisabledStatusForKnownAccounts(t *testing.T) {
+	now := time.Date(2026, 7, 11, 10, 0, 0, 0, time.UTC)
+	host := &fakeHostClient{
+		authList: []pluginapi.HostAuthFileEntry{
+			{ID: "disabled", AuthIndex: "idx-disabled", Provider: "codex", Disabled: true},
+			{ID: "active", AuthIndex: "idx-active", Provider: "codex"},
+		},
+	}
+	store := NewPluginState(DefaultConfig())
+	store.UpsertQuota(AccountState{AuthID: "disabled", AuthIndex: "idx-disabled", Provider: "codex", LastSuccessAt: now})
+	store.UpsertQuota(AccountState{AuthID: "active", AuthIndex: "idx-active", Provider: "codex", LastSuccessAt: now})
+	refresher := NewQuotaRefresher(host, store, func() time.Time { return now })
+	refresher.recordAuthScan(host.authList)
+
+	snapshot := store.Snapshot(now)
+	byID := map[string]AccountState{}
+	for _, account := range snapshot.Accounts {
+		byID[account.AuthID] = account
+	}
+	if !byID["disabled"].Refresh.CPADisabled {
+		t.Fatal("disabled account CPADisabled = false, want true after auth scan")
+	}
+	if byID["active"].Refresh.CPADisabled {
+		t.Fatal("active account CPADisabled = true, want false")
+	}
+	if snapshot.CodexAuthCount != 1 {
+		t.Fatalf("CodexAuthCount = %d, want 1 eligible", snapshot.CodexAuthCount)
 	}
 }
 

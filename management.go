@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
@@ -18,6 +19,11 @@ const managementBasePath = "/plugins/" + PluginID
 var managementRefreshSoon = func() {}
 var managementRefreshOneSoon = func(authID string) {}
 
+var (
+	cpaStatusSyncMu       sync.Mutex
+	lastCPAStatusSyncAt   time.Time
+	cpaStatusSyncInterval = 15 * time.Second
+)
 type StatusPayload struct {
 	PluginID              string               `json:"plugin_id"`
 	GeneratedAt           time.Time            `json:"generated_at"`
@@ -91,6 +97,7 @@ type StatusAccount struct {
 	RefreshDueReason             string             `json:"refresh_due_reason,omitempty"`
 	NextRetryText                string             `json:"next_retry_text,omitempty"`
 	AuthFailure                  bool               `json:"auth_failure"`
+	CPADisabled                  bool               `json:"cpa_disabled"`
 	StatusNote                   string             `json:"status_note,omitempty"`
 	FiveHour                     StatusWindow       `json:"five_hour"`
 	LongWindow                   StatusWindow       `json:"long_window"`
@@ -509,6 +516,7 @@ func BuildStatusPayload(snapshot StateSnapshot, ordered []ScheduledAccount) Stat
 			LastError:         account.LastError,
 			NextRetryText:     formatTime(account.Refresh.NextRetryAt),
 			AuthFailure:       account.Refresh.AuthFailure,
+			CPADisabled:       account.Refresh.CPADisabled,
 			FiveHour:          statusWindow(account.Quota.FiveHour, "5 小时额度"),
 			LongWindow:        statusWindow(account.Quota.LongWindow, longWindowLabelCN(account.Family)),
 		}
@@ -575,6 +583,9 @@ func emptyStatePayload(snapshot StateSnapshot, refreshActive bool) EmptyStatePay
 
 func accountStatusNote(account AccountState, dueReason string, snapshot StateSnapshot, refreshActive bool) string {
 	cfg := NormalizeConfig(snapshot.Config)
+	if account.Refresh.CPADisabled {
+		return "账号已在 CPA 停用。"
+	}
 	if account.Refresh.AuthFailure {
 		return "认证信息异常，请重新登录。"
 	}
@@ -600,6 +611,8 @@ func accountStatusNote(account AccountState, dueReason string, snapshot StateSna
 		return "账号处于熔断等待中，半开探测时间到达后会重试。"
 	case "auth_failure":
 		return "认证信息异常，请重新登录。"
+	case "cpa_disabled":
+		return "账号已在 CPA 停用。"
 	case "local_failure":
 		return "本地认证信息缺失或格式异常，请检查登录状态。"
 	}
@@ -836,9 +849,34 @@ func sanitizePublicStatusPayload(payload StatusPayload) StatusPayload {
 }
 
 func buildCurrentStatusPayload(store *PluginState, now time.Time) StatusPayload {
+	syncCPAAuthStatusForStatus(store)
 	snapshot := store.Snapshot(now)
 	ordered := BuildOrderedAccounts(syntheticStatusRequest(snapshot), snapshot, now)
 	return BuildStatusPayload(snapshot, ordered)
+}
+
+func syncCPAAuthStatusForStatus(store *PluginState) {
+	if store == nil {
+		return
+	}
+	cpaStatusSyncMu.Lock()
+	defer cpaStatusSyncMu.Unlock()
+	now := time.Now()
+	if !lastCPAStatusSyncAt.IsZero() && now.Sub(lastCPAStatusSyncAt) < cpaStatusSyncInterval {
+		return
+	}
+	refresherMu.Lock()
+	refresher := globalRefresher
+	refresherMu.Unlock()
+	if refresher == nil || refresher.host == nil {
+		return
+	}
+	auths, err := refresher.host.ListAuths()
+	if err != nil {
+		return
+	}
+	store.SyncCPAAuthStatus(auths)
+	lastCPAStatusSyncAt = now
 }
 
 func syntheticStatusRequest(snapshot StateSnapshot) pluginapi.SchedulerPickRequest {
@@ -1189,15 +1227,16 @@ const INLINE_TRANSLATIONS=[
   ['账号额度已过期，调度器处于活跃窗口，将按刷新队列更新。','Quota data is stale. The scheduler is active and will update it through the refresh queue.'],['账号尚未获取额度信息，调度器处于活跃窗口，将按刷新队列更新。','Quota has not been fetched yet. The scheduler is active and will update it through the refresh queue.'],
   ['上次额度刷新失败，当前已到重试时间。','The last quota refresh failed, and retry is due now.'],['额度重置时间已到，调度器将按刷新队列更新。','Quota reset time has arrived; the scheduler will update it through the refresh queue.'],
   ['账号处于熔断等待中，半开探测时间到达后会重试。','The account is in circuit wait and will retry after the half-open probe time.'],['本地认证信息缺失或格式异常，请检查登录状态。','Local auth data is missing or malformed. Please check sign-in state.'],
+  ['账号已在 CPA 停用。','The account is disabled in CPA.'],['CPA 已停用','CPA disabled'],
   ['填写 CPA 管理密钥后将动态加载账号队列、调度日志和当前调度状态','Enter the CPA management key to dynamically load the account queue, scheduler logs, and current scheduler state'],['发送 Codex 请求后，调度器会在活跃窗口内刷新额度','After a Codex request, the scheduler refreshes quota within the active window']
 ];
 const DUE_REASON_LABELS={
-  en:{stale:'Quota data is stale or pending refresh',never_refreshed:'Never refreshed',retry_due:'Retry is due now',retry_wait:'Waiting before retry',five_hour_reset_due:'5-hour reset is due',long_window_reset_due:'Long quota reset is due',temporary_reset_due:'Temporary reset is due',circuit_wait:'Circuit wait',circuit_probe_due:'Circuit probe due',auth_failure:'Authentication needs re-login',local_failure:'Local auth data needs attention'},
-  'zh-CN':{stale:'额度缓存过期',never_refreshed:'尚未刷新',retry_due:'重试时间已到',retry_wait:'等待重试',five_hour_reset_due:'5 小时重置已到',long_window_reset_due:'长额度重置已到',temporary_reset_due:'主动重置已到',circuit_wait:'熔断等待',circuit_probe_due:'熔断探测已到',auth_failure:'认证异常',local_failure:'本地认证异常'}
+  en:{stale:'Quota data is stale or pending refresh',never_refreshed:'Never refreshed',retry_due:'Retry is due now',retry_wait:'Waiting before retry',five_hour_reset_due:'5-hour reset is due',long_window_reset_due:'Long quota reset is due',temporary_reset_due:'Temporary reset is due',circuit_wait:'Circuit wait',circuit_probe_due:'Circuit probe due',auth_failure:'Authentication needs re-login',cpa_disabled:'CPA disabled',local_failure:'Local auth data needs attention'},
+  'zh-CN':{stale:'额度缓存过期',never_refreshed:'尚未刷新',retry_due:'重试时间已到',retry_wait:'等待重试',five_hour_reset_due:'5 小时重置已到',long_window_reset_due:'长额度重置已到',temporary_reset_due:'主动重置已到',circuit_wait:'熔断等待',circuit_probe_due:'熔断探测已到',auth_failure:'认证异常',cpa_disabled:'CPA 已停用',local_failure:'本地认证异常'}
 };
 const UNAVAILABLE_REASON_LABELS={
-  en:{auth_failure:'Authentication needs re-login',local_failure:'Local auth data needs attention',stale_quota:'Quota data is stale or pending refresh',circuit_open:'Circuit open',quota_probe_wait:'Quota probe wait',temporary_exhausted:'Temporarily exhausted',five_hour_exhausted:'5-hour quota exhausted',weekly_exhausted:'Weekly quota exhausted',monthly_exhausted:'Monthly quota exhausted',unknown_account:'Unknown account'},
-  'zh-CN':{auth_failure:'认证异常',local_failure:'本地认证异常',stale_quota:'额度缓存过期',circuit_open:'熔断中',quota_probe_wait:'等待额度探测',temporary_exhausted:'临时额度耗尽',five_hour_exhausted:'5 小时额度耗尽',weekly_exhausted:'周额度耗尽',monthly_exhausted:'月额度耗尽',unknown_account:'未知账号'}
+  en:{auth_failure:'Authentication needs re-login',cpa_disabled:'CPA disabled',local_failure:'Local auth data needs attention',stale_quota:'Quota data is stale or pending refresh',circuit_open:'Circuit open',quota_probe_wait:'Quota probe wait',temporary_exhausted:'Temporarily exhausted',five_hour_exhausted:'5-hour quota exhausted',weekly_exhausted:'Weekly quota exhausted',monthly_exhausted:'Monthly quota exhausted',unknown_account:'Unknown account'},
+  'zh-CN':{auth_failure:'认证异常',cpa_disabled:'CPA 已停用',local_failure:'本地认证异常',stale_quota:'额度缓存过期',circuit_open:'熔断中',quota_probe_wait:'等待额度探测',temporary_exhausted:'临时额度耗尽',five_hour_exhausted:'5 小时额度耗尽',weekly_exhausted:'周额度耗尽',monthly_exhausted:'月额度耗尽',unknown_account:'未知账号'}
 };
 function normalizeLocale(raw){return String(raw||'').toLowerCase().startsWith('zh')?'zh-CN':'en'}
 function detectLocale(){try{const saved=window.localStorage.getItem(LOCALE_STORAGE_KEY);if(saved)return normalizeLocale(saved)}catch(error){}const languages=navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language];for(const language of languages){if(String(language||'').toLowerCase().startsWith('zh'))return'zh-CN'}return'en'}

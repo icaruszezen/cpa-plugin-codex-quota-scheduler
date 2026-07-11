@@ -4,6 +4,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
 )
 
 const maxDeactivationRecords = 100
@@ -235,6 +237,45 @@ func (s *PluginState) MarkCPADisabled(authID, authIndex string) bool {
 	return true
 }
 
+// SyncCPAAuthStatus updates Refresh.CPADisabled for known accounts from CPA ListAuths.
+// Accounts not present in auths are left unchanged.
+func (s *PluginState) SyncCPAAuthStatus(auths []pluginapi.HostAuthFileEntry) {
+	if s == nil {
+		return
+	}
+	byID := make(map[string]bool, len(auths))
+	byIndex := make(map[string]bool, len(auths))
+	for _, auth := range auths {
+		disabled := auth.Disabled || auth.Unavailable
+		if auth.ID != "" {
+			byID[auth.ID] = disabled
+		}
+		if auth.AuthIndex != "" {
+			byIndex[auth.AuthIndex] = disabled
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, account := range s.accounts {
+		disabled, found := false, false
+		if account.AuthID != "" {
+			if value, ok := byID[account.AuthID]; ok {
+				disabled, found = value, true
+			}
+		}
+		if !found && account.AuthIndex != "" {
+			if value, ok := byIndex[account.AuthIndex]; ok {
+				disabled, found = value, true
+			}
+		}
+		if !found || account.Refresh.CPADisabled == disabled {
+			continue
+		}
+		account.Refresh.CPADisabled = disabled
+		s.accounts[key] = account
+	}
+}
+
 func (s *PluginState) RecordLog(level, event, message string, fields map[string]any, now time.Time) {
 	if now.IsZero() {
 		now = time.Now()
@@ -347,7 +388,7 @@ func (s *PluginState) NextRefreshDueAt(now time.Time) time.Time {
 		}
 	}
 	for _, account := range s.accounts {
-		if account.Refresh.AuthFailure || account.Refresh.LastFailureKind == RefreshFailureLocal {
+		if account.Refresh.CPADisabled || account.Refresh.AuthFailure || account.Refresh.LastFailureKind == RefreshFailureLocal {
 			continue
 		}
 		if !account.Circuit.NextProbeAt.IsZero() {
@@ -403,6 +444,9 @@ func retainedLogs(logs []LogEntry, cfg Config, now time.Time) []LogEntry {
 
 func accountRefreshDue(account AccountState, cfg Config, now time.Time) (bool, string) {
 	cfg = NormalizeConfig(cfg)
+	if account.Refresh.CPADisabled {
+		return false, "cpa_disabled"
+	}
 	if account.Refresh.AuthFailure {
 		return false, "auth_failure"
 	}
