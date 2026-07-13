@@ -841,15 +841,21 @@ func TestStatusPayloadMarksCPADisabledAccountUnavailable(t *testing.T) {
 	snapshot := store.Snapshot(now)
 	ordered := BuildOrderedAccounts(syntheticStatusRequest(snapshot), snapshot, now)
 	payload := BuildStatusPayload(snapshot, ordered)
-	if len(payload.Accounts) != 2 {
-		t.Fatalf("accounts = %d, want 2", len(payload.Accounts))
+	if len(payload.Accounts) != 1 {
+		t.Fatalf("accounts = %d, want 1 (active only)", len(payload.Accounts))
+	}
+	if len(payload.DisabledAccounts) != 1 {
+		t.Fatalf("disabled_accounts = %d, want 1", len(payload.DisabledAccounts))
 	}
 	if payload.Accounts[0].AuthID != "available" || !payload.Accounts[0].Available {
-		t.Fatalf("first account = %#v, want available", payload.Accounts[0])
+		t.Fatalf("active account = %#v, want available", payload.Accounts[0])
 	}
-	account := payload.Accounts[1]
+	if payload.Accounts[0].Rank != 1 {
+		t.Fatalf("active rank = %d, want 1 after disabled split", payload.Accounts[0].Rank)
+	}
+	account := payload.DisabledAccounts[0]
 	if account.AuthID != "disabled" {
-		t.Fatalf("second account = %#v, want disabled", account)
+		t.Fatalf("disabled account = %#v, want disabled", account)
 	}
 	if account.Available || account.UnavailableReason != "cpa_disabled" {
 		t.Fatalf("disabled account = %#v, want unavailable cpa_disabled", account)
@@ -875,6 +881,12 @@ func TestStatusPayloadMarksCPADisabledAccountUnavailable(t *testing.T) {
 	page := string(RenderStatusHTML(payload))
 	if !strings.Contains(page, "CPA 已停用") || !strings.Contains(page, "CPA disabled") {
 		t.Fatalf("status page missing CPA disabled labels; page snippet around labels missing")
+	}
+	if !strings.Contains(page, `id="pageDisabled"`) || !strings.Contains(page, `id="navDisabled"`) {
+		t.Fatal("status page missing disabled accounts page controls")
+	}
+	if !strings.Contains(page, `"disabled_accounts"`) {
+		t.Fatal("status page JSON missing disabled_accounts")
 	}
 }
 
@@ -1655,7 +1667,7 @@ func TestStatusHTMLIncludesDisableWeeklyControl(t *testing.T) {
 		t.Fatalf("StatusCode = %d, want %d; body=%s", resp.StatusCode, http.StatusOK, resp.Body)
 	}
 	html := string(resp.Body)
-	for _, want := range []string{"id=\"disableWeekly\"", "/disable/weekly-exhausted", "停用周限额账号"} {
+	for _, want := range []string{"id=\"disableWeekly\"", "/disable/weekly-exhausted", "停用周限额账号", "id=\"pageDisabled\"", "id=\"navDisabled\"", "已停用账号"} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("status HTML missing %q", want)
 		}
