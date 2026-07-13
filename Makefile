@@ -1,5 +1,5 @@
 PLUGIN_NAME ?= codex-quota-scheduler
-VERSION ?= 0.1.7
+VERSION ?= 0.1.8
 BUILD_DIR ?= dist
 GOOS ?= $(shell go env GOOS)
 GOARCH ?= $(shell go env GOARCH)
