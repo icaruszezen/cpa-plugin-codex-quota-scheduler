@@ -234,6 +234,17 @@ func refreshGlobalRefresherOneSoon(authID string) {
 	}
 }
 
+func disableWeeklyExhaustedViaGlobal() (WeeklyDisableResult, error) {
+	refresherMu.Lock()
+	refresher := globalRefresher
+	refresherMu.Unlock()
+	var host HostClient
+	if refresher != nil {
+		host = refresher.host
+	}
+	return DisableWeeklyExhaustedAccounts(globalState, host, time.Now())
+}
+
 func refreshGlobalRefresherDueSoon(req pluginapi.SchedulerPickRequest) {
 	refresherMu.Lock()
 	refresher := globalRefresher

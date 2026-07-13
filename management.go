@@ -18,6 +18,9 @@ const managementBasePath = "/plugins/" + PluginID
 
 var managementRefreshSoon = func() {}
 var managementRefreshOneSoon = func(authID string) {}
+var managementDisableWeeklyExhausted = func() (WeeklyDisableResult, error) {
+	return WeeklyDisableResult{}, fmt.Errorf("host client is unavailable")
+}
 
 var (
 	cpaStatusSyncMu       sync.Mutex
@@ -164,6 +167,7 @@ func RegisterManagement() pluginapi.ManagementRegistrationResponse {
 			{Method: http.MethodPut, Path: managementBasePath + "/settings", Description: "Update scheduler settings."},
 			{Method: http.MethodPost, Path: managementBasePath + "/refresh", Description: "Refresh quota status soon."},
 			{Method: http.MethodPost, Path: managementBasePath + "/refresh/account", Description: "Refresh one account quota soon."},
+			{Method: http.MethodPost, Path: managementBasePath + "/disable/weekly-exhausted", Description: "Disable all accounts that reached the weekly quota limit."},
 			{Method: http.MethodGet, Path: managementBasePath + "/logs", Description: "Read scheduler logs."},
 			{Method: http.MethodGet, Path: managementBasePath + "/export", Description: "Export scheduler configuration."},
 			{Method: http.MethodPost, Path: managementBasePath + "/import", Description: "Import scheduler configuration."},
@@ -201,6 +205,8 @@ func HandleManagementRequest(store *PluginState, req pluginapi.ManagementRequest
 		return jsonManagementResponse(http.StatusAccepted, map[string]bool{"ok": true})
 	case method == http.MethodPost && path == "/refresh/account":
 		return handleRefreshAccountRequest(store, req, now)
+	case method == http.MethodPost && path == "/disable/weekly-exhausted":
+		return handleDisableWeeklyExhausted(store, now)
 	case method == http.MethodGet && path == "/logs":
 		return jsonManagementResponse(http.StatusOK, map[string]any{"logs": store.Snapshot(now).Logs})
 	case method == http.MethodGet && path == "/export":
@@ -410,6 +416,20 @@ func handleRefreshAccountRequest(store *PluginState, req pluginapi.ManagementReq
 	triggerRefreshOneSoon(authID)
 	store.RecordLog("info", "ui.refresh_one_requested", "页面请求刷新单个账号额度", map[string]any{"auth_id": authID}, now)
 	return jsonManagementResponse(http.StatusAccepted, map[string]bool{"ok": true})
+}
+
+func handleDisableWeeklyExhausted(store *PluginState, now time.Time) pluginapi.ManagementResponse {
+	result, err := managementDisableWeeklyExhausted()
+	if err != nil {
+		store.RecordLog("warn", "ui.disable_weekly_failed", "一键停用周限额账号失败", map[string]any{"error": err.Error()}, now)
+		return jsonManagementResponse(http.StatusBadRequest, map[string]string{"error": err.Error()})
+	}
+	store.RecordLog("info", "ui.disable_weekly_requested", "页面请求停用周限额账号", map[string]any{
+		"disabled": len(result.Disabled),
+		"skipped":  len(result.Skipped),
+		"failed":   len(result.Failed),
+	}, now)
+	return jsonManagementResponse(http.StatusOK, result)
 }
 
 func handleExportState(store *PluginState, now time.Time) pluginapi.ManagementResponse {
@@ -1126,7 +1146,7 @@ var statusTemplateV2 = template.Must(template.New("status-v2").Funcs(template.Fu
 <div class="brand"><h1 data-i18n="app.title">Codex 额度调度器</h1><p data-i18n="app.subtitle">优化版 Fill First。配置、别名、分组、标签和备注由插件内部状态文件保存。</p></div>
 <label class="field"><span data-i18n="app.language">界面语言</span><select id="localeSelect"><option value="zh-CN">中文</option><option value="en">English</option></select></label>
 <label class="field"><span data-i18n="connection.managementKey">CPA 管理密钥</span><input id="managementKey" type="password" autocomplete="off" spellcheck="false"></label>
-<div class="actions primary-actions"><button id="loadData" type="button" data-i18n="actions.loadData">加载数据</button><button id="refreshQuota" type="button" class="secondary" data-i18n="actions.refreshQuota" hidden>刷新额度</button></div>
+<div class="actions primary-actions"><button id="loadData" type="button" data-i18n="actions.loadData">加载数据</button><button id="refreshQuota" type="button" class="secondary" data-i18n="actions.refreshQuota" hidden>刷新额度</button><button id="disableWeekly" type="button" class="ghost" data-i18n="actions.disableWeekly" hidden>停用周限额账号</button></div>
 <div class="notice staticHint" data-i18n="connection.backgroundHint">只要调度器启动了，它就会在后台自动运行，无需保持页面开启。</div>
 <div class="warning" id="resetProbeWarning" hidden><strong data-i18n="resetProbe.warningTitle">自动 reset probe 默认关闭</strong><span data-i18n="resetProbe.warningBody">只有勾选后，调度器才会在 reset 看起来 lazy 时发送一个极小 Codex 请求来启动下一个额度窗口。</span></div>
 <details class="section collapsible" id="settingsPanel" hidden><summary><span class="summary-toggle" aria-hidden="true">&gt;</span><span class="summary-text"><span class="summary-title" data-i18n="settings.title">调度设置</span><span class="summary-subtitle" data-i18n="settings.summary">默认配置已经都设置好了，正常情况下不需要手动设置。</span></span></summary><div class="collapsible-body">
@@ -1176,24 +1196,24 @@ const TRANSLATIONS={
     'app.title':'Codex Quota Scheduler','app.subtitle':'Optimized Fill First scheduling. Configuration, aliases, groups, tags, and notes are saved in the plugin state file.','app.language':'Language','connection.managementKey':'CPA management key','connection.backgroundHint':'Once the scheduler is enabled, it runs in the background. This page does not need to stay open.',
     'resetProbe.warningTitle':'Automatic reset probe is off by default','resetProbe.warningBody':'Only after you check the box will the scheduler send one tiny Codex request when a reset looks lazy, nudging the next quota window to start.',
     'settings.title':'Scheduler Settings','settings.summary':'Default configuration is ready; normally no manual changes are needed.','settings.handleEnabled':'Enable scheduler takeover','settings.usageFeedback':'Mark quota exhausted from failure feedback','settings.enableResetProbe':'Enable automatic reset probe','settings.monthlyMode':'Monthly mode','settings.expiryOrder':'Sort by expiry time','settings.monthlyPriority':'Prefer Monthly','settings.refreshInterval':'Quota refresh interval','settings.staleAfter':'Stale cache threshold','settings.refreshActiveWindow':'Refresh active window','settings.refreshAfterResetDelay':'Refresh after reset delay','settings.refreshRetryDelays':'Refresh retry delays','settings.refreshOnStartup':'Refresh on startup','settings.maxConcurrency':'Max refresh concurrency','settings.circuitFailureThreshold':'Circuit failure threshold','settings.circuitOpenDuration':'Circuit open duration','settings.circuitHalfOpenSuccessThreshold':'Half-open recovery successes','settings.maxLogEntries':'Max log entries','settings.logRetention':'Log retention','settings.managementBaseURL':'CPA management base URL','settings.managementKey':'CPA disable API key','settings.managementKeyPlaceholder':'Leave blank to keep current key',
-    'actions.loadData':'Load Data','actions.saveSettings':'Save Settings','actions.refreshQuota':'Refresh Quota','actions.exportConfig':'Export Config','actions.importConfig':'Import Config','actions.refreshLogs':'Refresh Logs','actions.exportLogs':'Export Logs','actions.close':'Close','actions.saveAccount':'Save Account','actions.cancel':'Cancel',
+    'actions.loadData':'Load Data','actions.saveSettings':'Save Settings','actions.refreshQuota':'Refresh Quota','actions.disableWeekly':'Disable Weekly-Exhausted','actions.exportConfig':'Export Config','actions.importConfig':'Import Config','actions.refreshLogs':'Refresh Logs','actions.exportLogs':'Export Logs','actions.close':'Close','actions.saveAccount':'Save Account','actions.cancel':'Cancel',
     'queue.title':'Account Queue','queue.description':'Account cards are sorted by the current scheduler priority. The first available account is preferred for the next Codex request.','metrics.nextAccount':'Next account','metrics.lastSelected':'Last selected',
     'logs.title':'Scheduler Logs','logs.empty':'No logs yet. Send a request or refresh quota manually to show records here.',
     'deactivations.title':'Deactivation Records','deactivations.empty':'No deactivation records yet.','deactivations.name':'Account','deactivations.reason':'Reason',
     'edit.title':'Edit Account','edit.alias':'Alias','edit.groupID':'Group ID','edit.groupName':'Group name','edit.tags':'Tags','edit.notes':'Account notes','edit.groupNotes':'Group notes',
-    'notice.settingsSaved':'Settings saved.','notice.statusLoaded':'Current settings loaded. Review them, then save again.','notice.refreshRequested':'Background quota refresh requested.','notice.accountSaved':'Account card saved.','notice.refreshOneRequested':'Quota refresh requested for this account.','notice.configExported':'Configuration exported.','notice.logsExported':'Logs exported.','notice.configImported':'Configuration imported.','error.requestFailed':'Request failed: {status}','error.managementKeyRequired':'CPA management key is required',
+    'notice.settingsSaved':'Settings saved.','notice.statusLoaded':'Current settings loaded. Review them, then save again.','notice.refreshRequested':'Background quota refresh requested.','notice.accountSaved':'Account card saved.','notice.refreshOneRequested':'Quota refresh requested for this account.','notice.configExported':'Configuration exported.','notice.logsExported':'Logs exported.','notice.configImported':'Configuration imported.','confirm.disableWeekly':'Disable all accounts that reached the weekly quota limit? They must be re-enabled manually in CPA.','notice.disableWeeklyDone':'Disabled {disabled}, skipped {skipped}, failed {failed}.','notice.disableWeeklyNone':'No weekly-exhausted accounts to disable.','error.requestFailed':'Request failed: {status}','error.managementKeyRequired':'CPA management key is required',
     'log.ui.refresh_requested':'UI requested quota refresh','log.ui.settings_saved':'UI saved scheduler settings','log.ui.refresh_one_requested':'UI requested one account quota refresh','log.ui.config_exported':'UI exported plugin configuration','log.ui.config_imported':'UI imported plugin configuration','log.ui.account_saved':'UI saved account card','log.ui.group_saved':'UI saved account group','log.scheduler.selected':'Request handled by plugin'
   },
   'zh-CN':{
     'app.title':'Codex 额度调度器','app.subtitle':'优化版 Fill First。配置、别名、分组、标签和备注由插件内部状态文件保存。','app.language':'界面语言','connection.managementKey':'CPA 管理密钥','connection.backgroundHint':'只要调度器启动了，它就会在后台自动运行，无需保持页面开启。',
     'resetProbe.warningTitle':'自动 reset probe 默认关闭','resetProbe.warningBody':'只有勾选后，调度器才会在 reset 看起来 lazy 时发送一个极小 Codex 请求来启动下一个额度窗口。',
     'settings.title':'调度设置','settings.summary':'默认配置已经都设置好了，正常情况下不需要手动设置。','settings.handleEnabled':'启用调度接管','settings.usageFeedback':'失败反馈标记额度耗尽','settings.enableResetProbe':'启用自动 reset probe','settings.monthlyMode':'Monthly 模式','settings.expiryOrder':'按到期时间排序','settings.monthlyPriority':'优先使用 Monthly','settings.refreshInterval':'额度刷新间隔','settings.staleAfter':'缓存过期判定','settings.refreshActiveWindow':'活跃刷新窗口','settings.refreshAfterResetDelay':'重置后刷新延迟','settings.refreshRetryDelays':'刷新失败重试间隔','settings.refreshOnStartup':'启动时刷新额度','settings.maxConcurrency':'最大并发刷新','settings.circuitFailureThreshold':'熔断失败阈值','settings.circuitOpenDuration':'熔断等待时间','settings.circuitHalfOpenSuccessThreshold':'半开恢复成功次数','settings.maxLogEntries':'最大日志条数','settings.logRetention':'日志保留时间','settings.managementBaseURL':'CPA 管理地址','settings.managementKey':'CPA 停用密钥','settings.managementKeyPlaceholder':'留空则保留当前密钥',
-    'actions.loadData':'加载数据','actions.saveSettings':'保存设置','actions.refreshQuota':'刷新额度','actions.exportConfig':'导出配置','actions.importConfig':'导入配置','actions.refreshLogs':'刷新日志','actions.exportLogs':'导出日志','actions.close':'关闭','actions.saveAccount':'保存账号','actions.cancel':'取消',
+    'actions.loadData':'加载数据','actions.saveSettings':'保存设置','actions.refreshQuota':'刷新额度','actions.disableWeekly':'停用周限额账号','actions.exportConfig':'导出配置','actions.importConfig':'导入配置','actions.refreshLogs':'刷新日志','actions.exportLogs':'导出日志','actions.close':'关闭','actions.saveAccount':'保存账号','actions.cancel':'取消',
     'queue.title':'账号队列','queue.description':'账号卡片按当前调度优先级排序。第一个可用账号就是下一次 Codex 请求会优先选择的账号。','metrics.nextAccount':'下一账号','metrics.lastSelected':'最近选择',
     'logs.title':'调度日志','logs.empty':'暂无日志。发起请求或手动刷新额度后，这里会显示记录。',
     'deactivations.title':'停用记录','deactivations.empty':'暂无停用记录。','deactivations.name':'账号','deactivations.reason':'原因',
     'edit.title':'编辑账号','edit.alias':'别名','edit.groupID':'分组 ID','edit.groupName':'分组名称','edit.tags':'标签','edit.notes':'账号备注','edit.groupNotes':'分组备注',
-    'notice.settingsSaved':'设置已保存，页面内容会自动更新。','notice.statusLoaded':'已加载当前设置。请确认后再次保存。','notice.refreshRequested':'已请求后台刷新额度，页面内容会自动更新。','notice.accountSaved':'账号卡片已保存，页面内容会自动更新。','notice.refreshOneRequested':'已请求刷新该账号额度，页面内容会自动更新。','notice.configExported':'配置已导出。','notice.logsExported':'日志已导出。','notice.configImported':'配置已导入，页面内容会自动更新。','error.requestFailed':'请求失败：{status}','error.managementKeyRequired':'需要填写 CPA 管理密钥'
+    'notice.settingsSaved':'设置已保存，页面内容会自动更新。','notice.statusLoaded':'已加载当前设置。请确认后再次保存。','notice.refreshRequested':'已请求后台刷新额度，页面内容会自动更新。','notice.accountSaved':'账号卡片已保存，页面内容会自动更新。','notice.refreshOneRequested':'已请求刷新该账号额度，页面内容会自动更新。','notice.configExported':'配置已导出。','notice.logsExported':'日志已导出。','notice.configImported':'配置已导入，页面内容会自动更新。','confirm.disableWeekly':'确认停用所有已达到周限额的账号？停用后需在 CPA 中手动重新启用。','notice.disableWeeklyDone':'已停用 {disabled} 个，跳过 {skipped} 个，失败 {failed} 个。','notice.disableWeeklyNone':'没有需要停用的周限额账号。','error.requestFailed':'请求失败：{status}','error.managementKeyRequired':'需要填写 CPA 管理密钥'
   }
 };
 const notice=document.getElementById('notice');
@@ -1254,7 +1274,7 @@ function renderMetrics(){const empty=currentLocale==='en'?'None':'暂无';const 
 function hasManagementKey(){const input=document.getElementById('managementKey');return !!(input&&(input.value||'').trim())}
 function settingsFocusedOrDirty(){const panel=document.getElementById('settingsPanel');return settingsDirty||(panel&&panel.contains(document.activeElement))}
 function updateResetProbeWarning(){const warning=document.getElementById('resetProbeWarning');if(warning)warning.hidden=!(statusLoaded&&STATUS.settings&&STATUS.settings.enable_reset_probe!==true)}
-function updateProtectedVisibility(){const loaded=statusLoaded;const show=(id,visible)=>{const item=document.getElementById(id);if(item)item.hidden=!visible};show('settingsPanel',loaded);show('protectedMain',loaded);show('refreshQuota',loaded);show('loadData',!loaded);updateResetProbeWarning()}
+function updateProtectedVisibility(){const loaded=statusLoaded;const show=(id,visible)=>{const item=document.getElementById(id);if(item)item.hidden=!visible};show('settingsPanel',loaded);show('protectedMain',loaded);show('refreshQuota',loaded);show('disableWeekly',loaded);show('loadData',!loaded);updateResetProbeWarning()}
 function applyStatus(data,options){STATUS=data;statusLoaded=true;rebuildDerivedState();const shouldFillSettings=(options&&options.fillSettings)||!settingsInitialized||!settingsFocusedOrDirty();if(shouldFillSettings){fillSettings();settingsInitialized=true}renderMetrics();renderAccounts(STATUS.accounts||[]);renderDeactivations(STATUS.deactivations||[]);renderLogs(STATUS.logs||[]);updateProtectedVisibility();applyLocale()}
 async function refreshStatus(options){const opts=options||{};const data=await requestManagement('/status',{query:{format:'json'}});applyStatus(data,opts)}
 function startStatusPolling(){if(statusPollID)return;statusPollID=window.setInterval(()=>refreshStatus({management:true}).catch(()=>{}),15000)}
@@ -1276,6 +1296,7 @@ async function requestManagement(path,options){const opts=options||{};const head
 function fillSettings(){const s=STATUS.settings||{};document.getElementById('handleEnabled').checked=s.handle_enabled!==false;document.getElementById('usageFeedback').checked=s.enable_usage_feedback!==false;document.getElementById('enableResetProbe').checked=s.enable_reset_probe===true;document.getElementById('monthlyMode').value=s.monthly_mode||'expiry_order';document.getElementById('refreshInterval').value=s.quota_refresh_interval||'30m0s';document.getElementById('staleAfter').value=s.stale_after||'5h0m0s';document.getElementById('refreshActiveWindow').value=s.refresh_active_window||'1h0m0s';document.getElementById('refreshAfterResetDelay').value=s.refresh_after_reset_delay||'1m0s';document.getElementById('refreshRetryDelays').value=s.refresh_retry_delays||'1m0s,5m0s,15m0s';document.getElementById('refreshOnStartup').checked=s.refresh_on_startup===true;document.getElementById('maxConcurrency').value=s.max_refresh_concurrency||1;document.getElementById('circuitFailureThreshold').value=s.circuit_failure_threshold||5;document.getElementById('circuitOpenDuration').value=s.circuit_open_duration||'30m0s';document.getElementById('circuitHalfOpenSuccessThreshold').value=s.circuit_half_open_success_threshold||2;document.getElementById('maxLogEntries').value=s.max_log_entries||200;document.getElementById('logRetention').value=s.log_retention||'24h0m0s';document.getElementById('managementBaseURL').value=s.management_base_url||'';const keyInput=document.getElementById('pluginManagementKey');keyInput.value='';keyInput.placeholder=s.management_key_configured?t('settings.managementKeyPlaceholder'):''}
 async function saveSettings(){try{if(!statusLoaded){await loadStatus();return}await requestManagement('/settings',{method:'PUT',body:collectSettingsPayload()});settingsDirty=false;showNotice(t('notice.settingsSaved'),false);await refreshStatus({management:true,fillSettings:true})}catch(error){showNotice(error.message||String(error),true)}}
 async function refreshQuota(){try{await requestManagement('/refresh',{method:'POST'});showNotice(t('notice.refreshRequested'),false);await refreshStatus({management:true});pollStatus(3,1200)}catch(error){showNotice(error.message||String(error),true)}}
+async function disableWeekly(){if(!hasManagementKey()){showNotice(t('error.managementKeyRequired'),true);return}if(!window.confirm(t('confirm.disableWeekly')))return;try{const result=await requestManagement('/disable/weekly-exhausted',{method:'POST'});const disabled=(result.disabled||[]).length;const skipped=(result.skipped||[]).length;const failed=(result.failed||[]).length;if(disabled===0&&skipped===0&&failed===0){showNotice(t('notice.disableWeeklyNone'),false)}else{showNotice(t('notice.disableWeeklyDone',{disabled:disabled,skipped:skipped,failed:failed}),failed>0)}await refreshStatus({management:true});pollStatus(3,1200)}catch(error){showNotice(error.message||String(error),true)}}
 function splitTags(text){return text.split(',').map((item)=>item.trim()).filter(Boolean)}
 function openEdit(authID){if(!hasManagementKey()){showNotice(t('error.managementKeyRequired'),true);return}const account=accountsByID.get(authID)||{};editingAuthID=authID;document.getElementById('editAuthID').textContent=authID;document.getElementById('editAlias').value=account.alias||'';document.getElementById('editNotes').value=account.notes||'';document.getElementById('editGroupID').value=account.group_id||'';document.getElementById('editGroupName').value=account.group||'';document.getElementById('editGroupNotes').value=account.group_notes||'';document.getElementById('editTags').value=(account.tags||[]).join(', ');editDialog.showModal()}
 function fillGroupFromID(){const groupID=document.getElementById('editGroupID').value.trim();const group=groupsByID.get(groupID);if(!group)return;if(!document.getElementById('editGroupName').value.trim())document.getElementById('editGroupName').value=group.name||'';if(!document.getElementById('editGroupNotes').value.trim())document.getElementById('editGroupNotes').value=group.notes||''}
@@ -1295,6 +1316,7 @@ document.getElementById('managementKey').addEventListener('keydown',(event)=>{if
 document.getElementById('loadData').addEventListener('click',loadStatus);
 document.getElementById('saveSettings').addEventListener('click',saveSettings);
 document.getElementById('refreshQuota').addEventListener('click',refreshQuota);
+document.getElementById('disableWeekly').addEventListener('click',disableWeekly);
 document.getElementById('refreshLogs').addEventListener('click',refreshLogs);
 document.getElementById('exportLogs').addEventListener('click',exportLogs);
 document.getElementById('exportConfig').addEventListener('click',exportConfig);

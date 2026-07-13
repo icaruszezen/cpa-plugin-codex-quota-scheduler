@@ -532,3 +532,123 @@ func TestHandleAuthUnavailableRecordsHistory(t *testing.T) {
 		t.Fatalf("payload reason = %q", payload.Deactivations[0].Reason)
 	}
 }
+
+func weeklyExhaustedAccount(id, authIndex string, weeklyReset time.Time) AccountState {
+	account := weeklyAccount(id, 5, weeklyReset, false)
+	account.AuthIndex = authIndex
+	account.Quota.LongWindow.Exhausted = true
+	return account
+}
+
+func TestDisableWeeklyExhaustedAccountsDisablesOnlyExhaustedWeekly(t *testing.T) {
+	now := time.Date(2026, 7, 11, 9, 0, 0, 0, time.UTC)
+	host := &fakeHostClient{
+		authList: []pluginapi.HostAuthFileEntry{
+			{ID: "weekly-exhausted", AuthIndex: "idx-we", Name: "codex-we.json", Provider: "codex"},
+			{ID: "weekly-ok", AuthIndex: "idx-ok", Name: "codex-ok.json", Provider: "codex"},
+			{ID: "monthly-exhausted", AuthIndex: "idx-me", Name: "codex-me.json", Provider: "codex"},
+		},
+	}
+	cfg := DefaultConfig()
+	cfg.ManagementBaseURL = "http://127.0.0.1:8317"
+	cfg.ManagementKey = "mgmt-secret"
+	store := NewPluginState(cfg)
+
+	store.UpsertQuota(weeklyExhaustedAccount("weekly-exhausted", "idx-we", now.Add(24*time.Hour)))
+
+	ok := weeklyAccount("weekly-ok", 5, now.Add(24*time.Hour), false)
+	ok.AuthIndex = "idx-ok"
+	store.UpsertQuota(ok)
+
+	monthly := monthlyAccount("monthly-exhausted", 5, now.Add(240*time.Hour))
+	monthly.AuthIndex = "idx-me"
+	monthly.Quota.LongWindow.Exhausted = true
+	store.UpsertQuota(monthly)
+
+	result, err := DisableWeeklyExhaustedAccounts(store, host, now)
+	if err != nil {
+		t.Fatalf("DisableWeeklyExhaustedAccounts returned error: %v", err)
+	}
+	if len(result.Disabled) != 1 || result.Disabled[0].AuthID != "weekly-exhausted" {
+		t.Fatalf("disabled = %#v, want only weekly-exhausted", result.Disabled)
+	}
+	if result.Disabled[0].Name != "codex-we.json" {
+		t.Fatalf("disabled name = %q, want codex-we.json", result.Disabled[0].Name)
+	}
+	if len(result.Skipped) != 0 || len(result.Failed) != 0 {
+		t.Fatalf("skipped=%#v failed=%#v, want empty", result.Skipped, result.Failed)
+	}
+
+	reqs := host.disableRequests()
+	if len(reqs) != 1 {
+		t.Fatalf("disable requests = %d, want 1; urls=%v", len(reqs), host.requestedURLs())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(reqs[0].Body, &body); err != nil {
+		t.Fatalf("unmarshal body: %v", err)
+	}
+	if body["name"] != "codex-we.json" || body["disabled"] != true {
+		t.Fatalf("body = %#v, want disable codex-we.json", body)
+	}
+
+	snapshot := store.Snapshot(now)
+	account := accountByAuthID(t, snapshot, "weekly-exhausted")
+	if !account.Refresh.CPADisabled {
+		t.Fatal("CPADisabled = false, want true after disable")
+	}
+	found := false
+	for _, rec := range snapshot.Deactivations {
+		if rec.AuthID == "weekly-exhausted" && rec.Reason == "weekly_exhausted" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("deactivations = %#v, want weekly_exhausted record", snapshot.Deactivations)
+	}
+}
+
+func TestDisableWeeklyExhaustedAccountsSkipsAlreadyDisabled(t *testing.T) {
+	now := time.Date(2026, 7, 11, 9, 0, 0, 0, time.UTC)
+	host := &fakeHostClient{
+		authList: []pluginapi.HostAuthFileEntry{
+			{ID: "weekly-host-disabled", AuthIndex: "idx-hd", Name: "codex-hd.json", Provider: "codex"},
+		},
+	}
+	cfg := DefaultConfig()
+	cfg.ManagementBaseURL = "http://127.0.0.1:8317"
+	cfg.ManagementKey = "mgmt-secret"
+	store := NewPluginState(cfg)
+
+	blocked := weeklyExhaustedAccount("weekly-host-disabled", "idx-hd", now.Add(24*time.Hour))
+	blocked.LastSuccessAt = time.Time{}
+	blocked.Refresh.HostDisabled = true
+	store.UpsertQuota(blocked)
+
+	result, err := DisableWeeklyExhaustedAccounts(store, host, now)
+	if err != nil {
+		t.Fatalf("DisableWeeklyExhaustedAccounts returned error: %v", err)
+	}
+	if len(result.Disabled) != 0 || len(result.Failed) != 0 {
+		t.Fatalf("disabled=%#v failed=%#v, want empty", result.Disabled, result.Failed)
+	}
+	if len(result.Skipped) != 1 || result.Skipped[0].AuthID != "weekly-host-disabled" {
+		t.Fatalf("skipped = %#v, want weekly-host-disabled", result.Skipped)
+	}
+	if got := len(host.disableRequests()); got != 0 {
+		t.Fatalf("disable requests = %d, want 0", got)
+	}
+}
+
+func TestDisableWeeklyExhaustedAccountsRequiresManagementConfig(t *testing.T) {
+	now := time.Date(2026, 7, 11, 9, 0, 0, 0, time.UTC)
+	host := &fakeHostClient{}
+	store := NewPluginState(DefaultConfig())
+	store.UpsertQuota(weeklyExhaustedAccount("weekly-exhausted", "idx-we", now.Add(24*time.Hour)))
+
+	if _, err := DisableWeeklyExhaustedAccounts(store, host, now); err == nil {
+		t.Fatal("DisableWeeklyExhaustedAccounts succeeded without management config")
+	}
+	if got := len(host.disableRequests()); got != 0 {
+		t.Fatalf("disable requests = %d, want 0", got)
+	}
+}

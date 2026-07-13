@@ -293,6 +293,7 @@ GET  /v0/management/plugins/codex-quota-scheduler/export
 PUT  /v0/management/plugins/codex-quota-scheduler/settings
 POST /v0/management/plugins/codex-quota-scheduler/refresh
 POST /v0/management/plugins/codex-quota-scheduler/refresh/account
+POST /v0/management/plugins/codex-quota-scheduler/disable/weekly-exhausted
 POST /v0/management/plugins/codex-quota-scheduler/import
 PUT  /v0/management/plugins/codex-quota-scheduler/annotations
 PATCH /v0/management/plugins/codex-quota-scheduler/annotations/account

@@ -106,6 +106,90 @@ func shouldSkipCPADisable(account AccountState) bool {
 	return account.Refresh.CPADisabled
 }
 
+// WeeklyDisableEntry describes a single account processed by a bulk weekly
+// quota disable request.
+type WeeklyDisableEntry struct {
+	AuthID string `json:"auth_id"`
+	Name   string `json:"name"`
+	Reason string `json:"reason,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+// WeeklyDisableResult summarizes a bulk weekly quota disable request.
+type WeeklyDisableResult struct {
+	Disabled []WeeklyDisableEntry `json:"disabled"`
+	Skipped  []WeeklyDisableEntry `json:"skipped"`
+	Failed   []WeeklyDisableEntry `json:"failed"`
+}
+
+// DisableWeeklyExhaustedAccounts disables every weekly account whose weekly
+// window is exhausted via CPA's auth-file status API. Accounts already disabled
+// in CPA (HostDisabled) or previously disabled by this plugin (CPADisabled) are
+// skipped. It returns a per-account summary of the outcome.
+func DisableWeeklyExhaustedAccounts(state *PluginState, host HostClient, now time.Time) (WeeklyDisableResult, error) {
+	result := WeeklyDisableResult{
+		Disabled: []WeeklyDisableEntry{},
+		Skipped:  []WeeklyDisableEntry{},
+		Failed:   []WeeklyDisableEntry{},
+	}
+	if state == nil {
+		return result, errors.New("plugin state unavailable")
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	cfg := state.Config()
+	if normalizeManagementBaseURL(cfg.ManagementBaseURL) == "" || strings.TrimSpace(cfg.ManagementKey) == "" {
+		return result, errors.New("management_base_url and management_key are required to disable CPA account")
+	}
+	if host == nil {
+		return result, errors.New("host client is unavailable")
+	}
+
+	for _, account := range state.Snapshot(now).Accounts {
+		if !isWeeklyQuotaExhausted(account, now) {
+			continue
+		}
+		name := resolveCPAAuthDisableName(host, account.AuthID, account.AuthIndex, "")
+		if account.Refresh.HostDisabled || shouldSkipCPADisable(account) {
+			result.Skipped = append(result.Skipped, WeeklyDisableEntry{
+				AuthID: account.AuthID,
+				Name:   name,
+				Reason: "already_disabled",
+			})
+			continue
+		}
+		if err := DisableCPAAuth(host, cfg, name); err != nil {
+			redacted := redactSecrets(err.Error())
+			state.RecordLog("warn", "account.cpa_disable_failed", "CPA 账号停用失败", map[string]any{
+				"auth_id": account.AuthID,
+				"name":    name,
+				"reason":  "weekly_exhausted",
+				"error":   redacted,
+			}, now)
+			result.Failed = append(result.Failed, WeeklyDisableEntry{
+				AuthID: account.AuthID,
+				Name:   name,
+				Error:  redacted,
+			})
+			continue
+		}
+		state.MarkCPADisabled(account.AuthID, account.AuthIndex)
+		state.RecordDeactivation(account.AuthID, name, "weekly_exhausted", now)
+		state.RecordLog("info", "account.cpa_disabled", "已在 CPA 停用账号", map[string]any{
+			"auth_id": account.AuthID,
+			"name":    name,
+			"reason":  "weekly_exhausted",
+		}, now)
+		result.Disabled = append(result.Disabled, WeeklyDisableEntry{
+			AuthID: account.AuthID,
+			Name:   name,
+			Reason: "weekly_exhausted",
+		})
+	}
+	return result, nil
+}
+
 func needsCPADisableRetry(account AccountState) bool {
 	return account.Refresh.AuthFailure &&
 		containsDeactivatedWorkspace(account.LastError) &&

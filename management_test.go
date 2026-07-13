@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"os"
@@ -1593,5 +1594,70 @@ func TestAnnotationsPersistenceFailureDoesNotMutateMemory(t *testing.T) {
 			}
 			tt.check(t, state)
 		})
+	}
+}
+
+func TestDisableWeeklyExhaustedRouteReturnsSummary(t *testing.T) {
+	store := NewPluginState(DefaultConfig())
+	want := WeeklyDisableResult{
+		Disabled: []WeeklyDisableEntry{{AuthID: "weekly-1", Name: "codex-1.json", Reason: "weekly_exhausted"}},
+		Skipped:  []WeeklyDisableEntry{},
+		Failed:   []WeeklyDisableEntry{},
+	}
+	called := 0
+	previous := managementDisableWeeklyExhausted
+	managementDisableWeeklyExhausted = func() (WeeklyDisableResult, error) {
+		called++
+		return want, nil
+	}
+	t.Cleanup(func() { managementDisableWeeklyExhausted = previous })
+
+	resp := HandleManagementRequest(store, pluginapi.ManagementRequest{
+		Method: http.MethodPost,
+		Path:   "/plugins/codex-quota-scheduler/disable/weekly-exhausted",
+	}, time.Now())
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("StatusCode = %d, want %d; body=%s", resp.StatusCode, http.StatusOK, resp.Body)
+	}
+	if called != 1 {
+		t.Fatalf("disable called = %d, want 1", called)
+	}
+	var got WeeklyDisableResult
+	if err := json.Unmarshal(resp.Body, &got); err != nil {
+		t.Fatalf("json.Unmarshal returned error: %v; body=%s", err, resp.Body)
+	}
+	if len(got.Disabled) != 1 || got.Disabled[0].AuthID != "weekly-1" {
+		t.Fatalf("disabled = %#v, want weekly-1", got.Disabled)
+	}
+}
+
+func TestDisableWeeklyExhaustedRouteReturnsErrorAsBadRequest(t *testing.T) {
+	store := NewPluginState(DefaultConfig())
+	previous := managementDisableWeeklyExhausted
+	managementDisableWeeklyExhausted = func() (WeeklyDisableResult, error) {
+		return WeeklyDisableResult{}, errors.New("management_base_url and management_key are required to disable CPA account")
+	}
+	t.Cleanup(func() { managementDisableWeeklyExhausted = previous })
+
+	resp := HandleManagementRequest(store, pluginapi.ManagementRequest{
+		Method: http.MethodPost,
+		Path:   "/plugins/codex-quota-scheduler/disable/weekly-exhausted",
+	}, time.Now())
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("StatusCode = %d, want %d; body=%s", resp.StatusCode, http.StatusBadRequest, resp.Body)
+	}
+}
+
+func TestStatusHTMLIncludesDisableWeeklyControl(t *testing.T) {
+	store := NewPluginState(DefaultConfig())
+	resp := HandleManagementRequest(store, pluginapi.ManagementRequest{Method: http.MethodGet, Path: "/status"}, time.Now())
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("StatusCode = %d, want %d; body=%s", resp.StatusCode, http.StatusOK, resp.Body)
+	}
+	html := string(resp.Body)
+	for _, want := range []string{"id=\"disableWeekly\"", "/disable/weekly-exhausted", "停用周限额账号"} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("status HTML missing %q", want)
+		}
 	}
 }

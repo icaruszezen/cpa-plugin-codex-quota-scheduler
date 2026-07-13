@@ -257,3 +257,10 @@ func windowExhausted(window *QuotaWindow, now time.Time) bool {
 	}
 	return window.ResetAt.IsZero() || window.ResetAt.After(now)
 }
+
+// isWeeklyQuotaExhausted reports whether the account is a weekly account whose
+// weekly long window has reached its limit and has not yet reset.
+func isWeeklyQuotaExhausted(account AccountState, now time.Time) bool {
+	return account.Family == AccountFamilyWeekly &&
+		windowExhausted(account.Quota.LongWindow, now)
+}
