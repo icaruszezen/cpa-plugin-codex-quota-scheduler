@@ -8,9 +8,11 @@ import (
 )
 
 type PluginDiskState struct {
-	Config   Config                       `json:"config"`
-	Accounts map[string]AccountAnnotation `json:"accounts,omitempty"`
-	Groups   map[string]GroupAnnotation   `json:"groups,omitempty"`
+	Config        Config                       `json:"config"`
+	Accounts      map[string]AccountAnnotation `json:"accounts,omitempty"`
+	Groups        map[string]GroupAnnotation   `json:"groups,omitempty"`
+	CPADisabled   map[string]bool              `json:"cpa_disabled,omitempty"`
+	Deactivations []DeactivationRecord         `json:"deactivations,omitempty"`
 }
 
 // PersistentState is deliberately separate from PluginDiskState: the former
@@ -86,6 +88,11 @@ func normalizePluginDiskState(state PluginDiskState) PluginDiskState {
 	state.Config = cfg
 	state.Accounts = annotations.Accounts
 	state.Groups = annotations.Groups
+	state.CPADisabled = cloneBoolMap(state.CPADisabled)
+	state.Deactivations = cloneDeactivations(state.Deactivations)
+	if len(state.Deactivations) > maxDeactivationRecords {
+		state.Deactivations = append([]DeactivationRecord(nil), state.Deactivations[len(state.Deactivations)-maxDeactivationRecords:]...)
+	}
 	return state
 }
 
@@ -95,8 +102,17 @@ func diskStateFromStore(store *PluginState) PluginDiskState {
 	}
 	annotations := store.Annotations()
 	return PluginDiskState{
-		Config:   store.Config(),
-		Accounts: annotations.Accounts,
-		Groups:   annotations.Groups,
+		Config:        store.Config(),
+		Accounts:      annotations.Accounts,
+		Groups:        annotations.Groups,
+		CPADisabled:   store.CPADisabledBookmarks(),
+		Deactivations: store.Deactivations(),
 	}
+}
+
+func persistUserDataFromStore(store *PluginState) error {
+	if store == nil {
+		return nil
+	}
+	return SaveUserData(semanticStatePaths(defaultStatePath()).UserData, diskStateFromStore(store))
 }

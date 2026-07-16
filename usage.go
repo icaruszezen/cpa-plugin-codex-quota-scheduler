@@ -63,8 +63,13 @@ func DetectQuotaFailure(record pluginapi.UsageRecord, now time.Time) (QuotaFailu
 	return event, true
 }
 
-func HandleUsageFeedback(state *PluginState, record pluginapi.UsageRecord, now time.Time) {
+func HandleUsageFeedback(state *PluginState, host HostClient, record pluginapi.UsageRecord, now time.Time) {
 	if state == nil || !state.Config().EnableUsageFeedback {
+		return
+	}
+	if record.Provider == "codex" && record.Failed && containsDeactivatedWorkspace(record.Failure.Body) {
+		disableName := resolveCPAAuthDisableName(host, record.AuthID, record.AuthIndex, "")
+		HandleDeactivatedWorkspace(state, host, record.AuthID, record.AuthIndex, disableName, record.Failure.Body, now)
 		return
 	}
 	if record.Provider == "codex" && !record.Failed {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -21,7 +22,7 @@ const (
 	FallbackFillFirst FallbackMode = "fill-first"
 )
 
-var pluginVersion = "0.2.0"
+var pluginVersion = "0.2.0-icarus.1"
 
 type MonthlyMode string
 
@@ -49,6 +50,8 @@ type Config struct {
 	CircuitHalfOpenSuccessThreshold int
 	MaxLogEntries                   int
 	LogRetention                    time.Duration
+	ManagementBaseURL               string
+	ManagementKey                   string
 }
 
 type registration struct {
@@ -83,6 +86,8 @@ type rawConfig struct {
 	CircuitHalfOpenSuccessThreshold *int   `yaml:"circuit_half_open_success_threshold"`
 	MaxLogEntries                   *int   `yaml:"max_log_entries"`
 	LogRetention                    string `yaml:"log_retention"`
+	ManagementBaseURL               string `yaml:"management_base_url"`
+	ManagementKey                   string `yaml:"management_key"`
 }
 
 func DefaultConfig() Config {
@@ -150,6 +155,8 @@ func NormalizeConfig(cfg Config) Config {
 	if cfg.LogRetention <= 0 {
 		cfg.LogRetention = defaults.LogRetention
 	}
+	cfg.ManagementBaseURL = normalizeManagementBaseURL(cfg.ManagementBaseURL)
+	cfg.ManagementKey = strings.TrimSpace(cfg.ManagementKey)
 	return cfg
 }
 
@@ -288,6 +295,16 @@ func DecodeConfig(raw []byte) (Config, error) {
 		}
 		cfg.LogRetention = d
 	}
+	if decoded.ManagementBaseURL != "" {
+		baseURL, err := validateManagementBaseURL(decoded.ManagementBaseURL)
+		if err != nil {
+			return Config{}, err
+		}
+		cfg.ManagementBaseURL = baseURL
+	}
+	if decoded.ManagementKey != "" {
+		cfg.ManagementKey = strings.TrimSpace(decoded.ManagementKey)
+	}
 	return NormalizeConfig(cfg), nil
 }
 
@@ -338,14 +355,36 @@ func validateQuotaEndpoint(raw string) (string, error) {
 	return endpoint, nil
 }
 
+func normalizeManagementBaseURL(raw string) string {
+	return strings.TrimRight(strings.TrimSpace(raw), "/")
+}
+
+func validateManagementBaseURL(raw string) (string, error) {
+	baseURL := normalizeManagementBaseURL(raw)
+	if baseURL == "" {
+		return "", nil
+	}
+	parsed, err := url.Parse(baseURL)
+	if err != nil {
+		return "", fmt.Errorf("management_base_url: %w", err)
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return "", fmt.Errorf("management_base_url must be an http or https URL")
+	}
+	if parsed.Host == "" {
+		return "", fmt.Errorf("management_base_url must include a host")
+	}
+	return baseURL, nil
+}
+
 func PluginRegistration() registration {
 	return registration{
 		SchemaVersion: pluginabi.SchemaVersion,
 		Metadata: pluginapi.Metadata{
 			Name:             PluginID,
 			Version:          pluginVersion,
-			Author:           "Jeffery",
-			GitHubRepository: "https://github.com/JefferyZhang2019/cpa-plugin-codex-quota-scheduler",
+			Author:           "Jeffery / icaruszezen",
+			GitHubRepository: "https://github.com/icaruszezen/cpa-plugin-codex-quota-scheduler",
 			Logo:             "https://raw.githubusercontent.com/router-for-me/CLIProxyAPI/main/docs/logo.png",
 		},
 		Capabilities: registrationCapabilities{

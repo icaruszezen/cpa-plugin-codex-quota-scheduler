@@ -201,6 +201,7 @@ func cliproxy_plugin_init(host *C.cliproxy_host_api, plugin *C.cliproxy_plugin_a
 	}
 	managementRefreshSoon = refreshGlobalRefresherSoon
 	managementRefreshOneSoon = refreshGlobalRefresherOneSoon
+	managementDisableWeeklyExhausted = disableWeeklyExhaustedViaGlobal
 	refresherMu.Unlock()
 	// The controller is the sole roster synchronization owner. Host callback
 	// readiness during init is not guaranteed, so startup remains asynchronous.

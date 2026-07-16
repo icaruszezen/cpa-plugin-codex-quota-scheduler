@@ -80,8 +80,13 @@ type AccountRefreshState struct {
 	RetryAttempt    int
 	NextRetryAt     time.Time
 	AuthFailure     bool
-	DueReason       string
-	LastFailureAt   time.Time
+	// CPADisabled is set after this plugin successfully calls CPA's disable API.
+	CPADisabled bool
+	// HostDisabled mirrors CPA auth-file Disabled (credential toggled off in CPA),
+	// synced from ListAuths. It is not set for auth/credential errors.
+	HostDisabled  bool
+	DueReason     string
+	LastFailureAt time.Time
 }
 
 type ResetProbeStatus string
@@ -169,6 +174,7 @@ type StateSnapshot struct {
 	CPAAdmissionVersion uint64
 	Annotations         AnnotationState
 	Logs                []LogEntry
+	Deactivations       []DeactivationRecord
 	LastSelected        string
 	LastReason          string
 	LastCodexActivityAt time.Time
@@ -183,4 +189,11 @@ type LogEntry struct {
 	Event   string         `json:"event"`
 	Message string         `json:"message"`
 	Fields  map[string]any `json:"fields,omitempty"`
+}
+
+type DeactivationRecord struct {
+	Time   time.Time `json:"time"`
+	AuthID string    `json:"auth_id"`
+	Name   string    `json:"name"`
+	Reason string    `json:"reason"`
 }

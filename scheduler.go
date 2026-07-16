@@ -206,6 +206,9 @@ func accountAvailable(account AccountState, now time.Time) (bool, string) {
 }
 
 func accountQueueState(account AccountState, now time.Time) (QueueStatus, bool, string, time.Time) {
+	if account.Refresh.HostDisabled {
+		return QueueStatusUnavailable, false, "cpa_disabled", time.Time{}
+	}
 	if account.Refresh.AuthFailure {
 		return QueueStatusUnavailable, false, "auth_failure", time.Time{}
 	}
@@ -299,4 +302,11 @@ func windowExhausted(window *QuotaWindow, now time.Time) bool {
 		return false
 	}
 	return window.ResetAt.IsZero() || window.ResetAt.After(now)
+}
+
+// isWeeklyQuotaExhausted reports whether the account is a weekly account whose
+// weekly long window has reached its limit and has not yet reset.
+func isWeeklyQuotaExhausted(account AccountState, now time.Time) bool {
+	return account.Family == AccountFamilyWeekly &&
+		windowExhausted(account.Quota.LongWindow, now)
 }

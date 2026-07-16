@@ -9,7 +9,7 @@ import (
 // then cache/exhaustion facts index a result table. It intentionally shares no
 // production predicates or helper control flow.
 func oracleClassify(a AccountView, now time.Time) AvailabilityClass {
-	hardStops := []bool{a.AuthBlocked, a.Circuit == CircuitOpen, a.TemporaryUnavailable, a.Trial != TrialNone, a.Exhausted && a.ResetAt.After(now)}
+	hardStops := []bool{a.HostDisabled, a.AuthBlocked, a.Circuit == CircuitOpen, a.TemporaryUnavailable, a.Trial != TrialNone, a.Exhausted && a.ResetAt.After(now)}
 	for _, stop := range hardStops {
 		if stop {
 			return Excluded

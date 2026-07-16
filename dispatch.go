@@ -80,6 +80,7 @@ func configure(raw []byte) error {
 	currentConfig.Store(cfg)
 	globalState.ReplaceConfig(cfg)
 	globalState.SetAnnotations(AnnotationState{Accounts: disk.Accounts, Groups: disk.Groups})
+	globalState.RestoreDisableState(disk.CPADisabled, disk.Deactivations)
 	startEvidenceConsumer()
 	publishSchedulerState(globalState, nil, time.Now())
 	return nil
@@ -196,11 +197,16 @@ func handleUsageHandle(raw []byte) ([]byte, error) {
 	now := time.Now()
 	refresherMu.Lock()
 	rosterController := globalRosterController
+	refresher := globalRefresher
 	refresherMu.Unlock()
 	if rosterController != nil {
 		go func() { _, _ = rosterController.WakeForActivity(context.Background()) }()
 	}
-	HandleUsageFeedback(globalState, record, now)
+	var host HostClient
+	if refresher != nil {
+		host = refresher.host
+	}
+	HandleUsageFeedback(globalState, host, record, now)
 	evidenceKind := EvidenceUnknown
 	quotaLimitFeedback := false
 	if record.Provider == "codex" && !record.Failed {
@@ -341,4 +347,15 @@ func refreshGlobalRefresherDueSoon(req pluginapi.SchedulerPickRequest, admission
 	if refresher != nil {
 		refresher.OnSchedulerPick(req, admissionVersion, now)
 	}
+}
+
+func disableWeeklyExhaustedViaGlobal() (WeeklyDisableResult, error) {
+	refresherMu.Lock()
+	refresher := globalRefresher
+	refresherMu.Unlock()
+	var host HostClient
+	if refresher != nil {
+		host = refresher.host
+	}
+	return DisableWeeklyExhaustedAccounts(globalState, host, time.Now())
 }

@@ -2,7 +2,7 @@ package main
 
 import (
 	"errors"
-	"github.com/jeffery/codex-quota-scheduler/testsupport"
+	"github.com/icaruszezen/cpa-plugin-codex-quota-scheduler/testsupport"
 	"os"
 	"path/filepath"
 	"regexp"

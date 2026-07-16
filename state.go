@@ -5,7 +5,11 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
 )
+
+const maxDeactivationRecords = 100
 
 type PluginState struct {
 	mu                  sync.RWMutex
@@ -15,6 +19,8 @@ type PluginState struct {
 	cpaAdmissionVersion uint64
 	annotations         AnnotationState
 	logs                []LogEntry
+	deactivations       []DeactivationRecord
+	cpaDisabled         map[string]bool
 	lastSelected        string
 	lastReason          string
 	lastCodexActivityAt time.Time
@@ -27,6 +33,7 @@ func NewPluginState(cfg Config) *PluginState {
 		cfg:         NormalizeConfig(cfg),
 		accounts:    make(map[string]AccountState),
 		annotations: NormalizeAnnotationState(AnnotationState{}),
+		cpaDisabled: make(map[string]bool),
 	}
 }
 
@@ -41,6 +48,8 @@ func (s *PluginState) cloneForLegacyTransaction() *PluginState {
 	out.cpaAdmissionVersion = s.cpaAdmissionVersion
 	out.annotations = cloneAnnotationState(s.annotations)
 	out.logs = cloneLogs(s.logs)
+	out.deactivations = cloneDeactivations(s.deactivations)
+	out.cpaDisabled = cloneBoolMap(s.cpaDisabled)
 	out.lastSelected, out.lastReason, out.lastCodexActivityAt, out.lastAuthScanAt, out.codexAuthCount = s.lastSelected, s.lastReason, s.lastCodexActivityAt, s.lastAuthScanAt, s.codexAuthCount
 	return out
 }
@@ -217,9 +226,116 @@ func (s *PluginState) UpsertQuota(account AccountState) {
 		return
 	}
 	if !account.LastSuccessAt.IsZero() && account.LastError == "" {
+		hostDisabled := account.Refresh.HostDisabled
 		account.Refresh = AccountRefreshState{}
+		account.Refresh.HostDisabled = hostDisabled
+	}
+	if account.AuthID != "" && s.cpaDisabled[account.AuthID] {
+		account.Refresh.CPADisabled = true
 	}
 	s.accounts[key] = cloneAccountState(account)
+}
+
+func (s *PluginState) MarkCPADisabled(authID, authIndex string) bool {
+	if authID == "" && authIndex == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key, account, ok := s.findAccountLocked(authID, authIndex)
+	if !ok {
+		return false
+	}
+	account.Refresh.CPADisabled = true
+	s.accounts[key] = account
+	if account.AuthID != "" {
+		if s.cpaDisabled == nil {
+			s.cpaDisabled = make(map[string]bool)
+		}
+		s.cpaDisabled[account.AuthID] = true
+	}
+	return true
+}
+
+// SyncCPAAuthStatus updates Refresh.HostDisabled for known accounts from CPA ListAuths.
+// Only auth.Disabled (CPA credential toggle) is mirrored — not Unavailable or auth errors.
+// Accounts not present in auths are left unchanged.
+func (s *PluginState) SyncCPAAuthStatus(auths []pluginapi.HostAuthFileEntry) {
+	if s == nil {
+		return
+	}
+	byID := make(map[string]bool, len(auths))
+	byIndex := make(map[string]bool, len(auths))
+	for _, auth := range auths {
+		if auth.ID != "" {
+			byID[auth.ID] = auth.Disabled
+		}
+		if auth.AuthIndex != "" {
+			byIndex[auth.AuthIndex] = auth.Disabled
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, account := range s.accounts {
+		disabled, found := false, false
+		if account.AuthID != "" {
+			if value, ok := byID[account.AuthID]; ok {
+				disabled, found = value, true
+			}
+		}
+		if !found && account.AuthIndex != "" {
+			if value, ok := byIndex[account.AuthIndex]; ok {
+				disabled, found = value, true
+			}
+		}
+		if !found || account.Refresh.HostDisabled == disabled {
+			continue
+		}
+		account.Refresh.HostDisabled = disabled
+		s.accounts[key] = account
+	}
+}
+
+func (s *PluginState) RecordDeactivation(authID, name, reason string, now time.Time) {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.deactivations = append(s.deactivations, DeactivationRecord{
+		Time:   now,
+		AuthID: authID,
+		Name:   name,
+		Reason: reason,
+	})
+	if len(s.deactivations) > maxDeactivationRecords {
+		s.deactivations = append([]DeactivationRecord(nil), s.deactivations[len(s.deactivations)-maxDeactivationRecords:]...)
+	}
+}
+
+func (s *PluginState) RestoreDisableState(bookmarks map[string]bool, records []DeactivationRecord) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cpaDisabled = cloneBoolMap(bookmarks)
+	s.deactivations = cloneDeactivations(records)
+	for key, account := range s.accounts {
+		if account.AuthID != "" && s.cpaDisabled[account.AuthID] {
+			account.Refresh.CPADisabled = true
+			s.accounts[key] = account
+		}
+	}
+}
+
+func (s *PluginState) CPADisabledBookmarks() map[string]bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return cloneBoolMap(s.cpaDisabled)
+}
+
+func (s *PluginState) Deactivations() []DeactivationRecord {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return cloneDeactivations(s.deactivations)
 }
 
 func (s *PluginState) MarkAccountTemporaryExhausted(authID string, resetAt time.Time, reason string) {
@@ -432,7 +548,11 @@ func (s *PluginState) ApplyQuotaRefreshSuccessIfAdmissionCurrent(account Account
 	}
 	account.Priority = s.cpaAdmission.Priority
 	if !account.LastSuccessAt.IsZero() && account.LastError == "" {
-		account.Refresh = AccountRefreshState{}
+		hostDisabled := account.Refresh.HostDisabled
+		account.Refresh = AccountRefreshState{HostDisabled: hostDisabled}
+	}
+	if account.AuthID != "" && s.cpaDisabled[account.AuthID] {
+		account.Refresh.CPADisabled = true
 	}
 	applyCircuitSuccess(&account, NormalizeConfig(s.cfg), now)
 	key := accountStateKey(account)
@@ -504,6 +624,7 @@ func (s *PluginState) Snapshot(now time.Time) StateSnapshot {
 		CPAAdmissionVersion: s.cpaAdmissionVersion,
 		Annotations:         cloneAnnotationState(s.annotations),
 		Logs:                cloneLogs(retainedLogs(s.logs, NormalizeConfig(s.cfg), now)),
+		Deactivations:       cloneDeactivations(s.deactivations),
 		LastSelected:        s.lastSelected,
 		LastReason:          s.lastReason,
 		LastCodexActivityAt: s.lastCodexActivityAt,
@@ -623,6 +744,9 @@ func retainedLogs(logs []LogEntry, cfg Config, now time.Time) []LogEntry {
 
 func accountRefreshDue(account AccountState, cfg Config, now time.Time) (bool, string) {
 	cfg = NormalizeConfig(cfg)
+	if account.Refresh.HostDisabled {
+		return false, "cpa_disabled"
+	}
 	if account.Refresh.AuthFailure {
 		return false, "auth_failure"
 	}
@@ -897,6 +1021,26 @@ func cloneLogs(values []LogEntry) []LogEntry {
 	for i, entry := range values {
 		cloned[i] = entry
 		cloned[i].Fields = cloneMap(entry.Fields)
+	}
+	return cloned
+}
+
+func cloneDeactivations(values []DeactivationRecord) []DeactivationRecord {
+	if len(values) == 0 {
+		return nil
+	}
+	cloned := make([]DeactivationRecord, len(values))
+	copy(cloned, values)
+	return cloned
+}
+
+func cloneBoolMap(values map[string]bool) map[string]bool {
+	if len(values) == 0 {
+		return nil
+	}
+	cloned := make(map[string]bool, len(values))
+	for key, value := range values {
+		cloned[key] = value
 	}
 	return cloned
 }

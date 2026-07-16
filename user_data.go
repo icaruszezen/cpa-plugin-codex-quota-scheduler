@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-const CurrentUserDataSchema = 1
+const CurrentUserDataSchema = 2
 
 var ErrUserDataFutureSchema = errors.New("user data schema is newer than supported")
 
@@ -29,6 +29,8 @@ type userDataEnvelope struct {
 	Config        Config                       `json:"config"`
 	Accounts      map[string]AccountAnnotation `json:"accounts,omitempty"`
 	Groups        map[string]GroupAnnotation   `json:"groups,omitempty"`
+	CPADisabled   map[string]bool              `json:"cpa_disabled,omitempty"`
+	Deactivations []DeactivationRecord         `json:"deactivations,omitempty"`
 }
 
 func loadUserDataWithMigration(paths SemanticStatePaths, hooks FileHooks, crash CrashHitter) (PluginDiskState, bool, error) {
@@ -241,7 +243,13 @@ func readUserData(path string) (PluginDiskState, bool, error) {
 	if env.SchemaVersion > CurrentUserDataSchema {
 		return PluginDiskState{}, false, fmt.Errorf("%w: %d", ErrUserDataFutureSchema, env.SchemaVersion)
 	}
-	return normalizePluginDiskState(PluginDiskState{Config: env.Config, Accounts: env.Accounts, Groups: env.Groups}), true, nil
+	return normalizePluginDiskState(PluginDiskState{
+		Config:        env.Config,
+		Accounts:      env.Accounts,
+		Groups:        env.Groups,
+		CPADisabled:   env.CPADisabled,
+		Deactivations: env.Deactivations,
+	}), true, nil
 }
 
 func writeUserDataAtomic(path string, state PluginDiskState, hooks FileHooks, crash CrashHitter) error {
@@ -256,7 +264,14 @@ func writeUserDataAtomic(path string, state PluginDiskState, hooks FileHooks, cr
 		hooks.ReadFile = defaults.ReadFile
 	}
 	state = normalizePluginDiskState(state)
-	env := userDataEnvelope{CurrentUserDataSchema, state.Config, state.Accounts, state.Groups}
+	env := userDataEnvelope{
+		SchemaVersion: CurrentUserDataSchema,
+		Config:        state.Config,
+		Accounts:      state.Accounts,
+		Groups:        state.Groups,
+		CPADisabled:   state.CPADisabled,
+		Deactivations: state.Deactivations,
+	}
 	raw, err := json.MarshalIndent(env, "", "  ")
 	if err != nil {
 		return err

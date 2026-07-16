@@ -1,11 +1,19 @@
 # Codex Quota Scheduler
 
+This repository is the **icaruszezen fork** of upstream
+[JefferyZhang2019/cpa-plugin-codex-quota-scheduler](https://github.com/JefferyZhang2019/cpa-plugin-codex-quota-scheduler).
+Current release **`0.2.0-icarus.1`** is based on upstream **v0.2.0**, plus fork
+features for CPA account disable / deactivation handling.
+
 ## v0.2.0 upgrade
 
 v0.2.0 automatically migrates the legacy state filename to `.user-data.json`
 and retains the original for one version cycle as `<legacy-name>.migrated`.
 Machine-owned runtime state is stored separately in `.runtime-state.json` in
 the same directory.
+
+Fork `0.2.0-icarus.1` also extends user-data schema (version 2) to persist
+CPA-disable bookmarks and deactivation history across restarts.
 
 `codex-quota-scheduler` is a CLIProxyAPI (CPA) dynamic library plugin that
 improves Codex account selection with an optimized Fill First scheduler.
@@ -45,6 +53,10 @@ using fallback. Plugin priority never reads from or writes to CPA.
 - Account aliases, notes, tags, and groups stored in the plugin's local state.
 - JSON export and import for scheduler settings and annotations.
 - Release packaging for Linux, macOS, Windows, and FreeBSD.
+- Fork: auto-disable deactivated / `auth_unavailable` workspace accounts via the
+  CPA Management API when `management_base_url` and `management_key` are set.
+- Fork: one-click disable of weekly-exhausted accounts; Status splits active vs
+  disabled accounts and keeps a deactivation history.
 
 ## Privacy And Data Disclosure
 
@@ -76,7 +88,30 @@ cookies, and other credential fields.
 
 ## Installation
 
-Download the zip for your platform from the latest GitHub release:
+### Plugin store (recommended)
+
+Add the third-party registry to CPA `config.yaml`. The built-in official store
+source is always kept; `store-sources` only appends extra registries:
+
+```yaml
+plugins:
+  enabled: true
+  store-sources:
+    - "https://raw.githubusercontent.com/icaruszezen/cpa-plugins-store/main/registry.json"
+  configs:
+    codex-quota-scheduler:
+      enabled: true
+      priority: 1
+```
+
+Restart CPA, then install `codex-quota-scheduler` from the Management plugin
+store. Registry:
+[icaruszezen/cpa-plugins-store](https://github.com/icaruszezen/cpa-plugins-store).
+
+### Manual install
+
+Download the zip for your platform from the
+[latest GitHub release](https://github.com/icaruszezen/cpa-plugin-codex-quota-scheduler/releases):
 
 ```text
 codex-quota-scheduler_<version>_<goos>_<goarch>.zip
@@ -138,7 +173,13 @@ circuit_open_duration: 30m
 circuit_half_open_success_threshold: 2
 max_log_entries: 200
 log_retention: 24h
+management_base_url: ""   # optional; CPA management base for disable API
+management_key: ""        # optional; CPA management bearer key for disable API
 ```
+
+`management_base_url` / `management_key` are fork settings used only for CPA
+auth-file disable calls (weekly exhaust / deactivated workspace). They are
+stored in plugin user-data; the Management UI never echoes the key value.
 
 `monthly_mode` accepts:
 
@@ -275,8 +316,8 @@ this repository. GitHub Actions builds release assets when a tag matching `v*`
 is pushed. Use a dotted numeric version tag such as:
 
 ```bash
-git tag -a v0.2.0 -m "v0.2.0"
-git push origin v0.2.0
+git tag -a v0.2.0-icarus.1 -m "v0.2.0-icarus.1"
+git push origin v0.2.0-icarus.1
 ```
 
 The `Build` workflow runs tests and creates the release automatically. Release
@@ -287,21 +328,21 @@ codex-quota-scheduler_<version>_<goos>_<goarch>.zip
 checksums.txt
 ```
 
-For `v0.2.0`, the expected platform assets are:
+For `0.2.0-icarus.1`, the expected platform assets are:
 
-- `codex-quota-scheduler_0.2.0_darwin_amd64.zip`
-- `codex-quota-scheduler_0.2.0_darwin_arm64.zip`
-- `codex-quota-scheduler_0.2.0_freebsd_amd64.zip`
-- `codex-quota-scheduler_0.2.0_linux_amd64.zip`
-- `codex-quota-scheduler_0.2.0_linux_arm64.zip`
-- `codex-quota-scheduler_0.2.0_windows_amd64.zip`
-- `codex-quota-scheduler_0.2.0_windows_arm64.zip`
+- `codex-quota-scheduler_0.2.0-icarus.1_darwin_amd64.zip`
+- `codex-quota-scheduler_0.2.0-icarus.1_darwin_arm64.zip`
+- `codex-quota-scheduler_0.2.0-icarus.1_freebsd_amd64.zip`
+- `codex-quota-scheduler_0.2.0-icarus.1_linux_amd64.zip`
+- `codex-quota-scheduler_0.2.0-icarus.1_linux_arm64.zip`
+- `codex-quota-scheduler_0.2.0-icarus.1_windows_amd64.zip`
+- `codex-quota-scheduler_0.2.0-icarus.1_windows_arm64.zip`
 - `checksums.txt`
 
 `checksums.txt` uses sha256sum format:
 
 ```text
-<sha256>  codex-quota-scheduler_0.2.0_darwin_arm64.zip
+<sha256>  codex-quota-scheduler_0.2.0-icarus.1_darwin_arm64.zip
 ```
 
 ## Management API
@@ -323,6 +364,7 @@ GET  /v0/management/plugins/codex-quota-scheduler/export
 PUT  /v0/management/plugins/codex-quota-scheduler/settings
 POST /v0/management/plugins/codex-quota-scheduler/refresh
 POST /v0/management/plugins/codex-quota-scheduler/refresh/account
+POST /v0/management/plugins/codex-quota-scheduler/disable/weekly-exhausted
 POST /v0/management/plugins/codex-quota-scheduler/import
 PUT  /v0/management/plugins/codex-quota-scheduler/annotations
 PATCH /v0/management/plugins/codex-quota-scheduler/annotations/account

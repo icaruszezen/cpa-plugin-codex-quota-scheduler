@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jeffery/codex-quota-scheduler/testsupport"
+	"github.com/icaruszezen/cpa-plugin-codex-quota-scheduler/testsupport"
 )
 
 func TestStateStoreAtomicOrderingAndLoad(t *testing.T) {

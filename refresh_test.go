@@ -42,6 +42,7 @@ type fakeHostClient struct {
 	maxActive    int
 	headerErrors []string
 	urls         []string
+	requests     []pluginapi.HTTPRequest
 }
 
 func (f *fakeHostClient) ListAuths() ([]pluginapi.HostAuthFileEntry, error) {
@@ -98,6 +99,12 @@ func (f *fakeHostClient) Do(req pluginapi.HTTPRequest) (pluginapi.HTTPResponse, 
 	f.httpCalls++
 	f.activeHTTP++
 	f.urls = append(f.urls, req.URL)
+	f.requests = append(f.requests, pluginapi.HTTPRequest{
+		Method:  req.Method,
+		URL:     req.URL,
+		Headers: req.Headers.Clone(),
+		Body:    append([]byte(nil), req.Body...),
+	})
 	if f.activeHTTP > f.maxActive {
 		f.maxActive = f.activeHTTP
 	}
@@ -109,7 +116,7 @@ func (f *fakeHostClient) Do(req pluginapi.HTTPRequest) (pluginapi.HTTPResponse, 
 		}
 	}
 	specificRelease := f.releaseByURL[req.URL]
-	blocks := specificRelease == nil && f.releaseDo != nil && req.URL != resetCreditsEndpoint && req.URL != codexTokenEndpoint
+	blocks := specificRelease == nil && f.releaseDo != nil && req.URL != resetCreditsEndpoint && req.URL != codexTokenEndpoint && !strings.Contains(req.URL, cpaAuthStatusPath)
 	if f.doStarted != nil && blocks {
 		select {
 		case f.doStarted <- struct{}{}:
@@ -142,6 +149,27 @@ func (f *fakeHostClient) Do(req pluginapi.HTTPRequest) (pluginapi.HTTPResponse, 
 			return resp, nil
 		}
 		return pluginapi.HTTPResponse{StatusCode: http.StatusOK, Headers: http.Header{}, Body: []byte(`{"access_token":"fresh-access","refresh_token":"fresh-refresh","expires_in":3600}`)}, nil
+	}
+
+	if strings.Contains(req.URL, cpaAuthStatusPath) {
+		if resp, ok := f.responseByURL[req.URL]; ok {
+			return resp, nil
+		}
+		var body map[string]any
+		if err := json.Unmarshal(req.Body, &body); err == nil {
+			name, _ := body["name"].(string)
+			disabled, _ := body["disabled"].(bool)
+			if name != "" && disabled {
+				f.mu.Lock()
+				for i := range f.authList {
+					if f.authList[i].Name == name || f.authList[i].ID == name || f.authList[i].ID+".json" == name {
+						f.authList[i].Disabled = true
+					}
+				}
+				f.mu.Unlock()
+			}
+		}
+		return pluginapi.HTTPResponse{StatusCode: http.StatusOK, Headers: http.Header{}, Body: []byte(`{"status":"ok","disabled":true}`)}, nil
 	}
 
 	accountID := req.Headers.Get("Chatgpt-Account-Id")
@@ -192,6 +220,19 @@ func (f *fakeHostClient) assertNoHeaderErrors(t *testing.T) {
 	if len(f.headerErrors) > 0 {
 		t.Fatalf("host request header errors: %v", f.headerErrors)
 	}
+}
+
+
+func (f *fakeHostClient) disableRequests() []pluginapi.HTTPRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]pluginapi.HTTPRequest, 0)
+	for _, req := range f.requests {
+		if strings.Contains(req.URL, cpaAuthStatusPath) {
+			out = append(out, req)
+		}
+	}
+	return out
 }
 
 func (f *fakeHostClient) maxActiveHTTP() int {

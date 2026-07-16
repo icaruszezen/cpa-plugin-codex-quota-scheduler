@@ -928,7 +928,7 @@ func (r *QuotaRefresher) refreshDueOnce(version uint64) error {
 		}
 	}
 	knownAuthIDs := knownAccountAuthIDs(r.state.Snapshot(now))
-	if len(dueAuthIDs) == 0 && len(knownAuthIDs) > 0 {
+	if len(dueAuthIDs) == 0 && len(knownAuthIDs) > 0 && !hasPendingCPADisable(r.state, now) {
 		return nil
 	}
 
@@ -1045,7 +1045,51 @@ func (r *QuotaRefresher) recordAuthScan(auths []pluginapi.HostAuthFileEntry, adm
 			count++
 		}
 	}
-	r.state.RecordAuthScanIfAdmissionCurrent(version, count, r.now())
+	if r.state.RecordAuthScanIfAdmissionCurrent(version, count, r.now()) {
+		r.state.SyncCPAAuthStatus(auths)
+		r.retryPendingCPADisables(auths)
+	}
+}
+
+func (r *QuotaRefresher) retryPendingCPADisables(auths []pluginapi.HostAuthFileEntry) {
+	if r.state == nil {
+		return
+	}
+	now := r.now()
+	byID := make(map[string]pluginapi.HostAuthFileEntry, len(auths))
+	byIndex := make(map[string]pluginapi.HostAuthFileEntry, len(auths))
+	for _, auth := range auths {
+		if auth.ID != "" {
+			byID[auth.ID] = auth
+		}
+		if auth.AuthIndex != "" {
+			byIndex[auth.AuthIndex] = auth
+		}
+	}
+	for _, account := range r.state.Snapshot(now).Accounts {
+		if !needsCPADisableRetry(account) {
+			continue
+		}
+		disableName := ""
+		if auth, ok := byID[account.AuthID]; ok {
+			disableName = auth.Name
+		} else if auth, ok := byIndex[account.AuthIndex]; ok {
+			disableName = auth.Name
+		}
+		HandleDeactivatedWorkspace(r.state, r.host, account.AuthID, account.AuthIndex, disableName, account.LastError, now)
+	}
+}
+
+func hasPendingCPADisable(state *PluginState, now time.Time) bool {
+	if state == nil {
+		return false
+	}
+	for _, account := range state.Snapshot(now).Accounts {
+		if needsCPADisableRetry(account) {
+			return true
+		}
+	}
+	return false
 }
 
 func knownAccountAuthIDs(snapshot StateSnapshot) map[string]struct{} {
@@ -1927,6 +1971,16 @@ func refreshFailureKind(status int) RefreshFailureKind {
 }
 
 func (r *QuotaRefresher) upsertRefreshFailure(account AccountState, version uint64, message string, kind RefreshFailureKind) {
+	if containsDeactivatedWorkspace(message) {
+		if !r.state.CPAAdmissionVersionCurrent(version) {
+			return
+		}
+		disableName := resolveCPAAuthDisableName(r.host, account.AuthID, account.AuthIndex, "")
+		HandleDeactivatedWorkspace(r.state, r.host, account.AuthID, account.AuthIndex, disableName, message, r.now())
+		publishSchedulerState(r.state, highestTierSet(r.runtimeRoster()), r.now())
+		r.recordAdmissionLog(account.AuthID, version, "warn", "quota.refresh_failed", "账号额度刷新失败", map[string]any{"auth_id": account.AuthID, "error": message})
+		return
+	}
 	merged := r.mergeExistingAccount(account)
 	merged.LastRefreshAt = account.LastRefreshAt
 	merged.LastError = message

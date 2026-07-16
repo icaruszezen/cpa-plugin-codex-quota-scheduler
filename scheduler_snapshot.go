@@ -138,7 +138,7 @@ func accountViewFromState(a AccountState, cfg Config, now time.Time, trials *Tri
 		ID: a.AuthID, AuthIndex: a.AuthIndex, Instance: a.Instance,
 		PluginPriority: a.Annotation.SchedulerPriority, Family: a.Family,
 		Cache: cache, LastKnownAvailable: a.LastError == "", Exhausted: exhausted,
-		ResetAt: reset, AuthBlocked: a.Refresh.AuthFailure, Circuit: circuitClass,
+		ResetAt: reset, AuthBlocked: a.Refresh.AuthFailure, HostDisabled: a.Refresh.HostDisabled, Circuit: circuitClass,
 		TemporaryUnavailable: a.TemporaryExhausted && a.TemporaryResetAt.After(now),
 		Trial:                trial, Expiry: accountSortTime(a), RemainingQuota: remainingQuota(a),
 	}

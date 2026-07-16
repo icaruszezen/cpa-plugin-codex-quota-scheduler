@@ -49,6 +49,7 @@ type AccountView struct {
 	Exhausted            bool
 	ResetAt              time.Time
 	AuthBlocked          bool
+	HostDisabled         bool
 	Circuit              CircuitClass
 	TemporaryUnavailable bool
 	Trial                TrialState
@@ -70,7 +71,7 @@ type SelectionResult struct {
 }
 
 func ClassifyAccount(a AccountView, now time.Time) AvailabilityClass {
-	if a.AuthBlocked || a.Circuit == CircuitOpen || a.TemporaryUnavailable || a.Trial != TrialNone {
+	if a.HostDisabled || a.AuthBlocked || a.Circuit == CircuitOpen || a.TemporaryUnavailable || a.Trial != TrialNone {
 		return Excluded
 	}
 	if a.Exhausted && a.ResetAt.After(now) {

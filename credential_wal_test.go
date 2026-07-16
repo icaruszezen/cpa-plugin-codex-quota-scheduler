@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jeffery/codex-quota-scheduler/testsupport"
+	"github.com/icaruszezen/cpa-plugin-codex-quota-scheduler/testsupport"
 )
 
 type walStore struct {

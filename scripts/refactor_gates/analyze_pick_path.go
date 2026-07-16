@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/jeffery/codex-quota-scheduler/internal/refactorgate"
+	"github.com/icaruszezen/cpa-plugin-codex-quota-scheduler/internal/refactorgate"
 )
 
 func main() {

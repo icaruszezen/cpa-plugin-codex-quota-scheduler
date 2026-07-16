@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jeffery/codex-quota-scheduler/testsupport"
+	"github.com/icaruszezen/cpa-plugin-codex-quota-scheduler/testsupport"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
 )
 
